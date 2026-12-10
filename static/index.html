@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cold Email Sender</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
+    --accent: #0f6cbd; --accent-hover: #0c5a9e; --ok: #12805c; --bad: #c4314b; --chip: #eef4fb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         background: var(--bg); color: var(--text); }
+  main { max-width: 1100px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  .hero { position: relative; overflow: hidden; border-radius: 14px; padding: 30px 36px 30px 84px;
+          margin-bottom: 28px; color: #fff;
+          background: linear-gradient(120deg, #0f6cbd 0%, #4f46e5 50%, #9333ea 100%);
+          background-size: 200% 200%; animation: drift 14s ease-in-out infinite alternate;
+          box-shadow: 0 10px 30px -12px rgba(79, 70, 229, .55); }
+  .hero::before { content: "\201C"; position: absolute; left: 26px; top: 2px;
+                  font: 700 96px/1 Georgia, serif; opacity: .35; }
+  .hero::after { content: ""; position: absolute; right: -60px; top: -60px; width: 220px; height: 220px;
+                 border-radius: 50%; background: rgba(255, 255, 255, .08); }
+  .hero { cursor: pointer; user-select: none; }
+  .hero .q { transition: opacity .5s ease, transform .5s ease; min-height: 60px; display: flex; flex-direction: column; justify-content: center; }
+  .hero .q.out { opacity: 0; transform: translateY(6px); }
+  .hero .by { margin-top: 8px; font-size: 14px; opacity: .8; }
+  .hero .dots { position: absolute; right: 24px; bottom: 14px; display: flex; gap: 6px; }
+  .hero .dots span { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,.35); transition: background .3s; }
+  .hero .dots span.on { background: #fff; }
+  .hero p { margin: 0; font-size: 22px; line-height: 1.35; font-weight: 600; letter-spacing: -.01em; }
+  .hero p em { font-style: normal; background: rgba(255, 255, 255, .18); padding: 0 6px; margin-right: 2px; border-radius: 5px; }
+  @keyframes drift { from { background-position: 0% 50%; } to { background-position: 100% 50%; } }
+  @media (prefers-reduced-motion: reduce) { .hero { animation: none; } .hero .q { transition: none; } }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+  button.ghost { background: #fff; border: 1px solid var(--line); border-radius: 7px; padding: 8px 14px;
+                 font: 600 14px inherit; color: var(--text); cursor: pointer; white-space: nowrap; }
+  button.ghost:hover { border-color: var(--bad); color: var(--bad); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
+  .card + .card { margin-top: 20px; }
+  h2 { font-size: 15px; margin: 0 0 12px; }
+  label { display: block; font-weight: 600; font-size: 13px; margin: 14px 0 6px; }
+  input[type=text], input[type=number], textarea {
+    width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 7px;
+    font: inherit; color: inherit; background: #fff; }
+  textarea { min-height: 260px; resize: vertical; }
+  input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+  .drop { border: 2px dashed var(--line); border-radius: 10px; padding: 26px; text-align: center;
+          color: var(--muted); cursor: pointer; transition: .15s; }
+  .drop:hover, .drop.over { border-color: var(--accent); background: var(--chip); color: var(--text); }
+  .drop strong { color: var(--accent); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { background: var(--chip); color: var(--accent); border: 0; border-radius: 999px;
+          padding: 3px 10px; font: 13px ui-monospace, Menlo, monospace; cursor: pointer; }
+  .chip:hover { background: #dce9f7; }
+  .label-row { display: flex; justify-content: space-between; align-items: flex-end; margin: 14px 0 6px; }
+  .label-row label { margin: 0; }
+  .tool { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 2px 10px;
+          font: 700 14px inherit; cursor: pointer; }
+  .tool:hover { background: var(--chip); }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .row { display: flex; gap: 12px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
+  .row label { margin: 0; font-weight: 500; display: flex; gap: 6px; align-items: center; }
+  .row input[type=number] { width: 80px; }
+  button.primary, button.secondary { border: 0; border-radius: 7px; padding: 10px 18px;
+          font: 600 14px inherit; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; }
+  button.primary:hover { background: var(--accent-hover); }
+  button.secondary { background: #fff; color: var(--bad); border: 1px solid var(--bad); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .error { color: var(--bad); background: #fdf1f3; border-radius: 7px; padding: 10px 12px;
+           margin-top: 12px; font-size: 14px; }
+  .stats { display: flex; gap: 18px; font-size: 14px; color: var(--muted); margin-bottom: 12px; }
+  .stats b { color: var(--text); font-size: 18px; display: block; }
+  .preview { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .preview .head { background: #fafbfc; border-bottom: 1px solid var(--line); padding: 10px 14px; font-size: 14px; }
+  .preview .head div { color: var(--muted); } .preview .head span { color: var(--text); }
+  .preview .body { padding: 14px; font-size: 14px; min-height: 80px; overflow-wrap: anywhere; }
+  .preview .body ul { margin: 0; }
+  .nav { display: flex; justify-content: space-between; align-items: center; margin-top: 10px;
+         font-size: 13px; color: var(--muted); }
+  .nav button { background: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  .table-wrap { max-height: 220px; overflow: auto; margin-top: 12px; }
+  .bar { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 10px 0; }
+  .bar div { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+  .log { font: 13px ui-monospace, Menlo, monospace; max-height: 240px; overflow: auto;
+         background: #fafbfc; border: 1px solid var(--line); border-radius: 7px; padding: 10px; }
+  .log .sent { color: var(--ok); } .log .failed { color: var(--bad); } .log .info { color: var(--muted); }
+  .empty { color: var(--muted); font-size: 14px; }
+  .file-row { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line);
+              border-radius: 8px; padding: 10px 12px; }
+  .file-row .icon { font-size: 20px; }
+  .file-row .meta { flex: 1; min-width: 0; }
+  .file-row .meta div:first-child { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .link { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; padding: 0; }
+  .link.danger { color: var(--bad); }
+  .attach { color: var(--text); }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: -8px 0 24px; }
+  .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 14px;
+                 font: 600 14px inherit; color: var(--muted); cursor: pointer; margin-bottom: -1px; }
+  .tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .two label { margin-top: 0; }
+  .warn { background: #fff8e6; color: #7a5200; border-radius: 7px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
+  .hist-bar { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
+  .hist-bar input { flex: 1; min-width: 220px; }
+  .hist-bar a { color: var(--accent); font-weight: 600; text-decoration: none; white-space: nowrap; }
+  .hist-stats { display: flex; gap: 28px; margin-bottom: 18px; color: var(--muted); font-size: 14px; }
+  .hist-stats b { display: block; color: var(--text); font-size: 22px; }
+  .group { background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; overflow: hidden; }
+  .group-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%;
+                padding: 14px 18px; background: none; border: 0; cursor: pointer; text-align: left; font: inherit; color: inherit; }
+  .group-head:hover { background: #fafbfc; }
+  .group-head .co { font-weight: 700; font-size: 16px; }
+  .group-head .meta { color: var(--muted); font-size: 13px; }
+  .group-head .caret { color: var(--muted); transition: transform .15s; }
+  .group.open .caret { transform: rotate(90deg); }
+  .group-body { border-top: 1px solid var(--line); padding: 4px 12px 12px; overflow-x: auto; }
+  .group-body td, .group-body th { white-space: nowrap; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .pill.sent { background: #e7f5ee; color: var(--ok); } .pill.failed { background: #fdf1f3; color: var(--bad); }
+  .group-body select { font: inherit; font-size: 13px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 5px; background: #fff; }
+  .row input.num { width: 64px; }
+  .test-row { display: flex; gap: 8px; align-items: center; margin-top: 16px; padding-top: 16px;
+              border-top: 1px dashed var(--line); flex-wrap: wrap; }
+  .test-row input { flex: 1; min-width: 200px; }
+  .ok-msg { color: var(--ok); font-size: 14px; margin-top: 8px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <section class="hero" id="hero" title="Click for another quote">
+    <div class="q" id="quote">
+      <p>You don't need everyone to reply.<br>You need <em>the right one.</em> Keep sending.</p>
+      <div class="by" hidden></div>
+    </div>
+    <div class="dots" id="quoteDots"></div>
+  </section>
+
+  <div class="top">
+    <div>
+      <h1>Cold Email Sender</h1>
+      <p class="sub">Upload contacts, write your email, and send it through the Outlook app on this Mac.</p>
+    </div>
+    <button class="ghost" id="startOver" type="button" title="Clear everything, including the resume">↻ Start over</button>
+  </div>
+
+  <nav class="tabs">
+    <button type="button" data-view="send" class="active">Send</button>
+    <button type="button" data-view="history">History</button>
+  </nav>
+
+  <div id="sendView">
+  <div class="grid">
+    <div>
+      <section class="card">
+        <h2>1. Contacts</h2>
+        <div class="drop" id="drop">
+          <input type="file" id="file" accept=".csv,text/csv" hidden>
+          <div id="dropText"><strong>Choose a CSV</strong> or drag it here<br>
+            <span class="hint">Columns like <code>First Name, Last Name, Role, Email ID</code>. Needs an email column.</span></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>2. Resume</h2>
+        <div class="slot" data-slot="resume"
+             data-hint="PDF recommended. It's saved, so you only upload it once."></div>
+      </section>
+
+      <section class="card">
+        <h2>3. Cover letter <span class="hint" style="font-weight:400">(optional)</span></h2>
+        <div class="slot" data-slot="cover_letter"
+             data-hint="Cleared each time you open this page, since it's written for one company."></div>
+      </section>
+
+      <section class="card">
+        <h2>4. Email</h2>
+        <div class="two">
+          <div><label for="company">Company</label>
+            <input type="text" id="company" autocomplete="off" placeholder="Acme Corp"></div>
+          <div><label for="position">Position you're applying for</label>
+            <input type="text" id="position" autocomplete="off" placeholder="Data Analyst"></div>
+        </div>
+        <div class="hint">Saved to your History. Also usable in the email as <code>{company}</code> and <code>{position}</code>.</div>
+        <label for="subject">Subject</label>
+        <input type="text" id="subject" autocomplete="off" placeholder="Interest in {position} Opportunity | {company}">
+        <div class="label-row">
+          <label for="body">Body</label>
+          <span><button class="tool" id="boldBtn" type="button" title="Bold the selected text (⌘B)">B</button>
+                <button class="tool" id="bulletBtn" type="button" title="Turn selected lines into bullets" style="font-weight:400">• List</button></span>
+        </div>
+        <textarea id="body" autocomplete="off" placeholder="Hi {first_name},&#10;&#10;Paste your email here. A first line like &quot;Hello,&quot; becomes &quot;Hi {first_name},&quot; automatically."></textarea>
+        <div class="hint">Formatting: <code>**bold**</code> for bold, start a line with <code>- </code> for a bullet.
+          Click a column below to insert it where your cursor is.</div>
+        <div class="chips" id="chips"><span class="hint">Upload a CSV to see its columns.</span></div>
+
+        <div class="row">
+          <label>Wait <input class="num" type="number" id="minDelay" value="20" min="0" step="5"> –
+            <input class="num" type="number" id="maxDelay" value="60" min="0" step="5"> sec between emails</label>
+          <label><input type="checkbox" id="skipSent" checked> Skip people already sent</label>
+          <label><input type="checkbox" id="attach-resume" checked> Attach resume</label>
+          <label><input type="checkbox" id="attach-cover_letter" checked> Attach cover letter (if uploaded)</label>
+        </div>
+        <div class="test-row">
+          <input type="email" id="testTo" autocomplete="off" placeholder="Add your own email for test sends">
+          <button class="ghost" id="testSend" type="button" disabled>✉ Send test to me</button>
+        </div>
+        <div class="hint">Sends the email shown in the preview, with attachments, to you. Not saved in History.
+          Your test address is remembered.</div>
+        <div class="ok-msg" id="testMsg" hidden></div>
+        <div class="error" id="error" hidden></div>
+        <div class="row">
+          <button class="primary" id="send" disabled>Send emails</button>
+          <button class="secondary" id="stop" hidden>Stop</button>
+        </div>
+      </section>
+    </div>
+
+    <div>
+      <section class="card">
+        <h2>Preview</h2>
+        <div class="stats">
+          <div><b id="statTotal">0</b>in CSV</div>
+          <div><b id="statSkip">0</b>already sent</div>
+          <div><b id="statSend">0</b>to send</div>
+          <div><b id="statToday">0</b>sent today</div>
+        </div>
+        <div id="priorWarn" class="warn" hidden></div>
+        <div id="noNameNote" class="hint" style="margin:-4px 0 12px" hidden></div>
+        <div id="previewEmpty" class="empty">Upload a CSV and write your email to see a preview.</div>
+        <div id="previewBox" hidden>
+          <div class="preview">
+            <div class="head">
+              <div>To: <span id="pvTo"></span></div>
+              <div>Subject: <span id="pvSubject"></span></div>
+              <div id="pvAttachRow">Attachments: <span class="attach" id="pvAttach"></span></div>
+            </div>
+            <div class="body" id="pvBody"></div>
+          </div>
+          <div class="nav">
+            <button id="prev">‹ Prev</button>
+            <span id="pvIndex"></span>
+            <button id="next">Next ›</button>
+          </div>
+          <div class="table-wrap">
+            <table><thead><tr><th>Email</th><th>Name</th><th>Subject</th></tr></thead>
+              <tbody id="rows"></tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="progressCard" hidden>
+        <h2>Sending</h2>
+        <div id="progressText" class="hint"></div>
+        <div class="bar"><div id="barFill"></div></div>
+        <div class="log" id="log"></div>
+      </section>
+    </div>
+  </div>
+  </div>
+
+  <div id="historyView" hidden>
+    <div class="hist-bar">
+      <input type="text" id="histSearch" autocomplete="off" placeholder="Search company, name, title, email, position…">
+      <a href="/api/history/export" download>⬇ Export CSV</a>
+    </div>
+    <div class="hist-stats">
+      <div><b id="hsCompanies">0</b>companies</div>
+      <div><b id="hsPeople">0</b>people emailed</div>
+      <div><b id="hsReplies">0</b>replies</div>
+      <div><b id="hsInterviews">0</b>interviews</div>
+    </div>
+    <div id="histGroups"></div>
+    <div id="histEmpty" class="empty" hidden>Nothing here yet. Sent emails will show up grouped by company.</div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+// --- Rotating quotes ---  [brackets] mark the highlighted words, | is a line break.
+const QUOTES = [
+  { text: "You don't need everyone to reply.|You need [the right one.] Keep sending." },
+  { text: "Every email is a door.|[Knock on more doors.]" },
+  { text: "The right person is out there.|They just haven't [read your email] yet." },
+  { text: "Silence isn't a no.|It's [a not yet.]" },
+  { text: "You miss [100%] of the shots you don't take.", by: "Wayne Gretzky" },
+  { text: "Rejection isn't the end.|It's [redirection.]" },
+  { text: "One email can change|[your whole year.]" },
+  { text: "Small, steady outreach beats one big push.|[Show up again tomorrow.]" },
+  { text: "Hit send.|[Future you will thank you.]" },
+];
+const quoteEl = $("quote"), dotsEl = $("quoteDots");
+let qi = Math.floor(Math.random() * QUOTES.length), qTimer;
+QUOTES.forEach(() => dotsEl.appendChild(document.createElement("span")));
+
+function renderQuote() {
+  const q = QUOTES[qi];
+  const p = quoteEl.querySelector("p"), by = quoteEl.querySelector(".by");
+  p.innerHTML = "";
+  q.text.split("|").forEach((line, li) => {
+    if (li) p.appendChild(document.createElement("br"));
+    line.split(/(\[[^\]]+\])/).forEach(part => {
+      if (!part) return;
+      if (part.startsWith("[")) { const em = document.createElement("em"); em.textContent = part.slice(1, -1); p.appendChild(em); }
+      else p.appendChild(document.createTextNode(part));
+    });
+  });
+  by.hidden = !q.by; by.textContent = q.by ? "— " + q.by : "";
+  [...dotsEl.children].forEach((d, i) => d.classList.toggle("on", i === qi));
+}
+function nextQuote() {
+  quoteEl.classList.add("out");
+  setTimeout(() => { qi = (qi + 1) % QUOTES.length; renderQuote(); quoteEl.classList.remove("out"); }, 500);
+}
+function startQuotes() { clearInterval(qTimer); qTimer = setInterval(nextQuote, 10000); }
+$("hero").onclick = () => { nextQuote(); startQuotes(); };
+renderQuote(); startQuotes();
+const state = { csv: "", emails: [], idx: 0, running: false,
+                files: { resume: null, cover_letter: null } };
+const SLOTS = { resume: "resume", cover_letter: "cover letter" };
+const OPTIONAL = new Set(["cover_letter"]);   // attached if uploaded, never blocks sending
+
+// Every page load starts clean: no old subject, body, CSV or send log.
+localStorage.removeItem("coldEmailDraft");   // drafts saved by the earlier version
+// Stop the browser restoring old text and settings after a reload.
+$("subject").value = ""; $("body").value = "";
+$("company").value = ""; $("position").value = "";
+$("minDelay").value = 20; $("maxDelay").value = 60; $("skipSent").checked = true;
+document.querySelectorAll('[id^="attach-"]').forEach(c => c.checked = true);
+
+// Start over: delete the uploaded resume and cover letter, then reload a clean page.
+$("startOver").onclick = async () => {
+  if (state.running) return alert("Wait for the current send to finish (or press Stop) first.");
+  if (!confirm("Start over? This clears the CSV, subject, body, and deletes the uploaded resume and cover letter.")) return;
+  try {
+    await api("/api/reset", {});
+    location.reload();
+  } catch (e) { alert(e.message); }
+};
+
+function num(id, fallback) { const v = parseFloat($(id).value); return isNaN(v) || v < 0 ? fallback : v; }
+function payload() {
+  return { csv: state.csv, subject: $("subject").value, body: $("body").value,
+           company: $("company").value, position: $("position").value,
+           min_delay: num("minDelay", 20), max_delay: Math.max(num("minDelay", 20), num("maxDelay", 60)), skip_sent: $("skipSent").checked,
+           attach: { resume: wants("resume"), cover_letter: wants("cover_letter") } };
+}
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} :
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function showError(msg) { $("error").textContent = msg; $("error").hidden = !msg; }
+
+// --- CSV upload ---
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+// Reset the input so picking the same (edited) file again still reloads it.
+$("file").onchange = e => { loadFile(e.target.files[0]); e.target.value = ""; };
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); loadFile(e.dataTransfer.files[0]); };
+
+function loadFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    state.csv = reader.result;
+    resetForNewBatch();
+    $("dropText").innerHTML = `<strong></strong><br><span class="hint">Click to choose a different file</span>`;
+    $("dropText").querySelector("strong").textContent = file.name;
+    refresh();
+  };
+  reader.readAsText(file);
+}
+
+// --- Resume & cover letter uploads ---
+function setupSlot(box) {
+  const slot = box.dataset.slot, label = SLOTS[slot];
+  box.innerHTML = `
+    <input type="file" accept=".pdf,.doc,.docx" hidden>
+    <div class="drop"><strong>Choose your ${label}</strong> or drag it here<br>
+      <span class="hint"></span></div>
+    <div class="file-row" hidden>
+      <span class="icon">📎</span>
+      <div class="meta"><div class="fname"></div><div class="hint fsize"></div></div>
+      <button class="link replace" type="button">Replace</button>
+      <button class="link danger remove" type="button">Remove</button>
+    </div>
+    <div class="error" hidden></div>`;
+  box.querySelector(".drop .hint").textContent = box.dataset.hint;
+  const input = box.querySelector("input"), drop = box.querySelector(".drop");
+  drop.onclick = () => input.click();
+  box.querySelector(".replace").onclick = () => input.click();
+  input.onchange = () => { upload(slot, input.files[0]); input.value = ""; };
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); upload(slot, e.dataTransfer.files[0]); };
+  box.querySelector(".remove").onclick = async () => {
+    if (!confirm(`Remove the ${label}?`)) return;
+    try { setFiles(await api(`/api/files/${slot}/delete`, {})); } catch (e) { slotError(slot, e.message); }
+  };
+  $(`attach-${slot}`).onchange = () => { renderPreview(); updateSendButton(); };
+}
+const slotBox = slot => document.querySelector(`.slot[data-slot="${slot}"]`);
+function slotError(slot, msg) { const el = slotBox(slot).querySelector(".error"); el.textContent = msg; el.hidden = !msg; }
+
+function upload(slot, file) {
+  if (!file) return;
+  if (file.size > 10 * 1024 * 1024) return slotError(slot, "The file is over 10 MB.");
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const data = reader.result.split(",")[1] || "";
+      setFiles(await api(`/api/files/${slot}`, { name: file.name, data }));
+      slotError(slot, "");
+    } catch (e) { slotError(slot, e.message); }
+  };
+  reader.readAsDataURL(file);
+}
+function fmtSize(b) { return b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB"; }
+function setFiles(files) {
+  state.files = files;
+  for (const slot in SLOTS) {
+    const box = slotBox(slot), f = files[slot];
+    box.querySelector(".file-row").hidden = !f;
+    box.querySelector(".drop").hidden = !!f;
+    if (f) { box.querySelector(".fname").textContent = f.name; box.querySelector(".fsize").textContent = fmtSize(f.size); }
+  }
+  renderPreview(); updateSendButton();
+}
+function wants(slot) { return $(`attach-${slot}`).checked; }
+function missingFiles() { return Object.keys(SLOTS).filter(s => wants(s) && !state.files[s] && !OPTIONAL.has(s)); }
+function attachmentNames() { return Object.keys(SLOTS).filter(s => wants(s) && state.files[s]).map(s => state.files[s].name); }
+function renderToday() {
+  if (state.sentToday === undefined) return;
+  $("statToday").textContent = state.sentToday;
+}
+function updateTestButton() {
+  $("testSend").disabled = state.running || state.testing || state.emails.length === 0 ||
+    missingFiles().length > 0 || !$("testTo").value.trim();
+}
+$("testTo").oninput = updateTestButton;
+function updateSendButton() {
+  updateTestButton();
+  const missing = missingFiles();
+  const noCompany = !$("company").value.trim();
+  $("send").disabled = state.running || state.emails.length === 0 || missing.length > 0 || noCompany;
+  $("send").title = noCompany ? "Enter the company name first"
+    : missing.length ? `Upload your ${SLOTS[missing[0]]} or untick 'Attach ${SLOTS[missing[0]]}'` : "";
+}
+document.querySelectorAll(".slot").forEach(setupSlot);
+
+// --- "Emailed before" warning ---
+function fmtDate(ts) {
+  return ts ? new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+}
+function renderPrior() {
+  const p = state.prior, el = $("priorWarn");
+  el.hidden = !p;
+  if (!p) return;
+  const pos = p.positions.length ? ` for ${p.positions.join(", ")}` : "";
+  el.textContent = `⚠ You've already emailed ${p.count} ${p.count === 1 ? "person" : "people"} at ` +
+    `${$("company").value.trim()}${pos} (last on ${fmtDate(p.last)}). People already emailed are skipped.`;
+}
+
+// --- Column chips ---
+let lastField = $("body");
+$("subject").onfocus = () => lastField = $("subject");
+$("body").onfocus = () => lastField = $("body");
+
+function renderChips(columns) {
+  const box = $("chips");
+  box.innerHTML = "";
+  ["company", "position", ...columns.filter(c => c !== "company" && c !== "position")].forEach(col => {
+    const b = document.createElement("button");
+    b.className = "chip"; b.type = "button"; b.textContent = `{${col}}`;
+    b.onclick = () => {
+      const f = lastField, s = f.selectionStart, end = f.selectionEnd, tag = `{${col}}`;
+      f.value = f.value.slice(0, s) + tag + f.value.slice(end);
+      f.focus(); f.selectionStart = f.selectionEnd = s + tag.length;
+      onEdit();
+    };
+    box.appendChild(b);
+  });
+}
+
+// --- Preview ---
+let timer;
+function onEdit() {
+  clearFinishedLog();
+  clearTimeout(timer); timer = setTimeout(refresh, 300);
+}
+$("subject").oninput = onEdit;
+$("company").oninput = onEdit;
+$("position").oninput = onEdit;
+$("body").oninput = onEdit;
+
+// --- Formatting helpers ---
+// Pasting formatted text (ChatGPT, Google Docs, Word, a web page) into a plain text box
+// loses the bold. So on paste we read the clipboard's HTML and turn it into **bold** and "- " bullets.
+$("body").addEventListener("paste", e => {
+  const html = e.clipboardData.getData("text/html");
+  let text = html ? htmlToMarkdown(html) : e.clipboardData.getData("text/plain");
+  if (!text.trim()) return;
+  e.preventDefault();
+  // Pasting a whole email into an empty box: swap a generic greeting for "Hi {first_name},".
+  if (!$("body").value.trim()) text = personalGreeting(text);
+  insertText($("body"), text);
+});
+
+// "Hello," / "Hi there," / "Dear Hiring Manager," etc. on the first line -> "Hi {first_name},"
+const GENERIC_GREETING = /^[ \t]*(?:hello|hi|hey|hi there|hello there|hey there|greetings|good (?:morning|afternoon|evening)|dear (?:sir|madam|sir\/madam|sir or madam|hiring manager|hiring team|recruiter|team|all)|to whom it may concern)[ \t]*[,!.:]?[ \t]*(?=\n|$)/i;
+function personalGreeting(text) {
+  const m = text.match(GENERIC_GREETING);
+  if (!m) return text;
+  flashNote(`Changed "${m[0].trim()}" to "Hi {first_name}," so each email is personal.`);
+  return "Hi {first_name}," + text.slice(m[0].length);   // keeps the line breaks that follow
+}
+function flashNote(msg) {
+  const el = $("testMsg");
+  el.textContent = "✓ " + msg; el.hidden = false;
+  clearTimeout(flashNote.t); flashNote.t = setTimeout(() => el.hidden = true, 8000);
+}
+
+function insertText(field, text) {
+  field.focus();
+  // execCommand keeps the browser's undo (⌘Z) working; fall back if it's unavailable.
+  if (!document.execCommand("insertText", false, text)) {
+    const s = field.selectionStart;
+    field.setRangeText(text, s, field.selectionEnd, "end");
+  }
+  onEdit();
+}
+
+function htmlToMarkdown(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const SKIP = new Set(["SCRIPT", "STYLE", "HEAD", "META", "TITLE"]);
+  function isBold(el) {
+    const fw = el.style && el.style.fontWeight;
+    if (fw) return fw === "bold" || fw === "bolder" || parseInt(fw, 10) >= 600;  // Google Docs uses <b style="font-weight:normal">
+    return el.tagName === "B" || el.tagName === "STRONG";
+  }
+  function walk(node, bold) {
+    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue.replace(/\s+/g, " ");
+    if (node.nodeType !== Node.ELEMENT_NODE || SKIP.has(node.tagName)) return "";
+    const tag = node.tagName;
+    if (tag === "BR") return "\n";
+    // An explicit font-weight decides; otherwise <b>/<strong> turn bold on and it's inherited.
+    const hasWeight = !!(node.style && node.style.fontWeight);
+    const nowBold = hasWeight ? isBold(node) : (bold || isBold(node));
+    let inner = "";
+    node.childNodes.forEach(c => inner += walk(c, nowBold));
+    // Wrap where bold starts (not again inside an already-bold parent); keep spaces outside the markers.
+    if (nowBold && !bold && inner.trim()) {
+      const m = inner.match(/^(\s*)([\s\S]*?)(\s*)$/);
+      inner = `${m[1]}**${m[2]}**${m[3]}`;
+    }
+    if (tag === "LI") return "\n- " + inner.replace(/\s*\n\s*/g, " ").trim();
+    if (tag === "P" || /^H[1-6]$/.test(tag)) return "\n\n" + inner + "\n\n";
+    if (tag === "UL" || tag === "OL") return "\n\n" + inner + "\n\n";
+    if (tag === "DIV" || tag === "TR") return "\n" + inner + "\n";
+    return inner;
+  }
+  return walk(doc.body, false)
+    .replace(/\*\*\*\*/g, "")              // adjacent bold runs: **a****b** -> **ab**
+    .replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/^\n+|\n+$/g, "");
+}
+
+// B button / ⌘B: wrap the selection in ** **.
+function boldSelection() {
+  const f = $("body"), s = f.selectionStart, e = f.selectionEnd;
+  if (s === e) return;
+  let sel = f.value.slice(s, e);
+  const lead = sel.match(/^\s*/)[0], trail = sel.match(/\s*$/)[0];
+  sel = sel.trim();
+  const unbold = sel.startsWith("**") && sel.endsWith("**") && sel.length > 4;
+  insertText(f, lead + (unbold ? sel.slice(2, -2) : `**${sel}**`) + trail);
+}
+$("boldBtn").onclick = boldSelection;
+$("body").addEventListener("keydown", e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") { e.preventDefault(); boldSelection(); }
+});
+
+// • List button: put "- " in front of every selected line.
+$("bulletBtn").onclick = () => {
+  const f = $("body");
+  const start = f.value.lastIndexOf("\n", f.selectionStart - 1) + 1;
+  let end = f.value.indexOf("\n", Math.max(f.selectionEnd - 1, start));
+  if (end === -1) end = f.value.length;
+  const lines = f.value.slice(start, end).split("\n")
+    .map(l => !l.trim() || /^\s*[-•*]\s/.test(l) ? l : "- " + l);
+  f.setSelectionRange(start, end);
+  insertText(f, lines.join("\n"));
+};
+$("skipSent").onchange = refresh;
+
+async function refresh() {
+  if (!state.csv) return;
+  try {
+    // Columns come from the CSV alone, so show them even before the email is written.
+    const data = await api("/api/preview", { ...payload(),
+      subject: $("subject").value || "x", body: $("body").value || "x" });
+    renderChips(data.columns);
+    state.prior = data.prior;
+    renderPrior();
+    const usesName = /\{first_name\}/.test($("body").value + $("subject").value);
+    $("noNameNote").hidden = !(usesName && data.no_name);
+    $("noNameNote").textContent = `${data.no_name} contact${data.no_name === 1 ? " has" : "s have"} no first name, so they'll get "Hi there,".`;
+    $("statTotal").textContent = data.total;
+    $("statSkip").textContent = data.skipped;
+    $("statSend").textContent = data.emails.length;
+    state.sentToday = data.sent_today; renderToday();
+    if (!$("subject").value.trim() || !$("body").value.trim()) {
+      state.emails = []; renderPreview();
+      showError(""); $("send").disabled = true; return;
+    }
+    state.emails = data.emails;
+    state.idx = Math.min(state.idx, Math.max(0, data.emails.length - 1));
+    showError("");
+    renderPreview();
+  } catch (e) {
+    state.emails = []; renderPreview(); showError(e.message);
+  }
+  updateSendButton();
+}
+
+function renderPreview() {
+  const has = state.emails.length > 0;
+  $("previewBox").hidden = !has; $("previewEmpty").hidden = has;
+  if (!has) return;
+  const e = state.emails[state.idx];
+  $("pvTo").textContent = e.to;
+  $("pvSubject").textContent = e.subject;
+  $("pvBody").innerHTML = e.html;   // built and HTML-escaped by the server
+  const names = attachmentNames(), missing = missingFiles();
+  $("pvAttachRow").hidden = !names.length && !missing.length;
+  $("pvAttach").textContent = [...names.map(n => "📎 " + n),
+                               ...missing.map(s => `⚠ no ${SLOTS[s]} uploaded`)].join("   ");
+  $("pvIndex").textContent = `${state.idx + 1} of ${state.emails.length}`;
+  const tbody = $("rows");
+  tbody.innerHTML = "";
+  state.emails.forEach((m, i) => {
+    const tr = document.createElement("tr");
+    tr.style.cursor = "pointer";
+    if (i === state.idx) tr.style.background = "#eef4fb";
+    [m.to, m.name, m.subject].forEach(v => { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); });
+    tr.onclick = () => { state.idx = i; renderPreview(); };
+    tbody.appendChild(tr);
+  });
+}
+$("prev").onclick = () => { state.idx = (state.idx - 1 + state.emails.length) % state.emails.length; renderPreview(); };
+$("next").onclick = () => { state.idx = (state.idx + 1) % state.emails.length; renderPreview(); };
+
+// --- Sending ---
+$("send").onclick = async () => {
+  const n = state.emails.length;
+  const names = attachmentNames();
+  const att = names.length ? ` with ${names.join(" and ")} attached` : " with no attachments";
+  const co = $("company").value.trim(), pos = $("position").value.trim();
+  const prior = state.prior ? `\n\nHeads up: you've already emailed ${state.prior.count} ${state.prior.count === 1 ? "person" : "people"} at ${co}.` : "";
+  const count = n;
+  const lo = num("minDelay", 20), hi = Math.max(lo, num("maxDelay", 60));
+  const mins = Math.round(((count - 1) * (lo + hi) / 2) / 60);
+  const eta = count > 1 ? `\n\nThis takes about ${mins < 1 ? "under a minute" : mins + " min"} (waiting ${lo}–${hi}s between emails). Keep Outlook and this page's server running.` : "";
+  if (!confirm(`Send ${count} email${count === 1 ? "" : "s"} to ${co}${pos ? " (" + pos + ")" : ""}${att} through Outlook now?${eta}${prior}`)) return;
+  try {
+    await api("/api/send", payload());
+    $("log").innerHTML = "";
+    poll();
+  } catch (e) { showError(e.message); }
+};
+$("stop").onclick = () => api("/api/stop", {});
+
+// Test address: each person adds their own once; it's saved in config.json on their Mac.
+api("/api/settings").then(s => { $("testTo").value = s.test_address || ""; updateTestButton(); });
+$("testTo").addEventListener("change", async () => {
+  const addr = $("testTo").value.trim();
+  try { await api("/api/settings", { test_address: addr }); showError(""); }
+  catch (e) { showError(e.message); }
+});
+$("testSend").onclick = async () => {
+  const to = $("testTo").value.trim();
+  state.testing = true; updateTestButton();
+  $("testSend").textContent = "Sending…"; $("testMsg").hidden = true; showError("");
+  try {
+    const r = await api("/api/test-send", { ...payload(), test_to: to, index: state.idx });
+    $("testMsg").textContent = `✓ Test sent to ${r.sent_to} (the email for ${r.as}` +
+      (r.attachments.length ? `, with ${r.attachments.join(" and ")}` : ", no attachments") + "). Check your inbox.";
+    $("testMsg").hidden = false;
+  } catch (e) { showError(e.message); }
+  state.testing = false; $("testSend").textContent = "✉ Send test to me"; updateTestButton();
+};
+
+async function poll() {
+  const s = await api("/api/status");
+  state.running = s.running;
+  $("progressCard").hidden = false;
+  updateSendButton();
+  $("stop").hidden = !s.running;
+  const done = s.sent + s.failed;
+  $("progressText").textContent = `${done} of ${s.total} processed · ${s.sent} sent · ${s.failed} failed` +
+    (s.running && s.next_in != null ? ` · next email in ${s.next_in}s` : "");
+  $("barFill").style.width = s.total ? `${(100 * done) / s.total}%` : "0";
+  const log = $("log");
+  log.innerHTML = "";
+  s.events.forEach(ev => {
+    const d = document.createElement("div");
+    d.className = ev.type;
+    d.textContent = (ev.type === "sent" ? "✓ " : ev.type === "failed" ? "✗ " : "") + ev.text;
+    log.appendChild(d);
+  });
+  log.scrollTop = log.scrollHeight;
+  if (s.running) setTimeout(poll, 1000);
+  else refresh();   // update "already sent" counts
+}
+
+// Pick up a send that was already running (e.g. after a page reload).
+// Only reattach to a send that is still in progress, not an old finished one.
+// Otherwise start fresh: the cover letter is per company, so clear the last one.
+api("/api/status").then(async s => {
+  if (s.running) { poll(); setFiles(await api("/api/files")); return; }
+  setFiles(await api("/api/files/cover_letter/delete", {}));
+});
+
+// New CSV: back to the first email, drop the old preview, errors and send log.
+function resetForNewBatch() {
+  state.emails = []; state.idx = 0;
+  showError("");
+  renderPreview();
+  clearFinishedLog();
+}
+// --- Tabs ---
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("active", x === b));
+  $("sendView").hidden = b.dataset.view !== "send";
+  $("historyView").hidden = b.dataset.view !== "history";
+  if (b.dataset.view === "history") loadHistory();
+  history.replaceState(null, "", b.dataset.view === "history" ? "#history" : location.pathname);
+});
+if (location.hash === "#history") document.querySelector('.tabs button[data-view="history"]').click();
+
+// --- History ---
+const hist = { rows: [], options: [], open: new Set() };
+async function loadHistory() {
+  const d = await api("/api/history");
+  hist.rows = d.rows; hist.options = d.reply_options;
+  renderHistory();
+}
+$("histSearch").oninput = () => renderHistory();
+
+function renderHistory() {
+  const q = $("histSearch").value.trim().toLowerCase();
+  const sent = hist.rows.filter(r => r.status === "sent");
+  const companies = new Set(sent.map(r => r.company.trim().toLowerCase()).filter(Boolean));
+  $("hsCompanies").textContent = companies.size;
+  $("hsPeople").textContent = new Set(sent.map(r => r.email.toLowerCase())).size;
+  $("hsReplies").textContent = hist.rows.filter(r => ["Replied", "Interview", "Rejected"].includes(r.reply)).length;
+  $("hsInterviews").textContent = hist.rows.filter(r => r.reply === "Interview").length;
+
+  const rows = q ? hist.rows.filter(r =>
+    [r.company, r.position, r.name, r.title, r.email, r.subject].some(v => v.toLowerCase().includes(q))) : hist.rows;
+  // Group by company; rows are newest first, so groups come out most-recent first.
+  const groups = new Map();
+  rows.forEach(r => {
+    const key = r.company.trim().toLowerCase() || "~none";
+    if (!groups.has(key)) groups.set(key, { name: r.company.trim() || "No company", rows: [] });
+    groups.get(key).rows.push(r);
+  });
+  const box = $("histGroups");
+  box.innerHTML = "";
+  $("histEmpty").hidden = groups.size > 0;
+  $("histEmpty").textContent = q ? "No matches." : "Nothing here yet. Sent emails will show up grouped by company.";
+
+  groups.forEach((g, key) => {
+    const people = new Set(g.rows.filter(r => r.status === "sent").map(r => r.email.toLowerCase())).size;
+    const failed = g.rows.filter(r => r.status === "failed").length;
+    const positions = [...new Set(g.rows.map(r => r.position).filter(Boolean))].join(", ");
+    const dates = [...new Set(g.rows.map(r => fmtDate(r.timestamp)))];
+    const el = document.createElement("div");
+    el.className = "group" + (q || hist.open.has(key) ? " open" : "");
+    el.innerHTML = `<button class="group-head" type="button">
+        <div><div class="co"></div><div class="meta"></div></div><span class="caret">›</span></button>
+      <div class="group-body"><table><thead><tr><th>Date</th><th>Name</th><th>Title</th><th>Email</th>
+        <th>Position</th><th>Status</th><th>Reply</th></tr></thead><tbody></tbody></table></div>`;
+    el.querySelector(".co").textContent = g.name;
+    el.querySelector(".meta").textContent = [positions, `${people} ${people === 1 ? "person" : "people"}`,
+      failed ? `${failed} failed` : "", dates.length > 1 ? `${dates[dates.length - 1]} – ${dates[0]}` : dates[0]]
+      .filter(Boolean).join(" · ");
+    const body = el.querySelector(".group-body");
+    body.hidden = !el.classList.contains("open");
+    el.querySelector(".group-head").onclick = () => {
+      const open = el.classList.toggle("open");
+      body.hidden = !open;
+      open ? hist.open.add(key) : hist.open.delete(key);
+    };
+    const tbody = el.querySelector("tbody");
+    g.rows.forEach(r => {
+      const tr = document.createElement("tr");
+      const date = new Date(r.timestamp);
+      [fmtDate(r.timestamp) + " " + date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }),
+       r.name, r.title, r.email, r.position].forEach(v => {
+        const td = document.createElement("td"); td.textContent = v || "—"; tr.appendChild(td);
+      });
+      const st = document.createElement("td");
+      st.innerHTML = `<span class="pill ${r.status}"></span>`;
+      st.firstChild.textContent = r.status;
+      if (r.error) st.title = r.error;
+      tr.appendChild(st);
+      const rt = document.createElement("td");
+      const sel = document.createElement("select");
+      hist.options.forEach(o => { const op = new Option(o || "—", o); sel.appendChild(op); });
+      sel.value = r.reply;
+      sel.onchange = async () => {
+        try { Object.assign(r, await api("/api/history/reply", { id: r.id, reply: sel.value })); renderHistory(); }
+        catch (e) { alert(e.message); sel.value = r.reply; }
+      };
+      rt.appendChild(sel); tr.appendChild(rt);
+      tbody.appendChild(tr);
+    });
+    box.appendChild(el);
+  });
+}
+
+function clearFinishedLog() {
+  if (state.running) return;
+  $("progressCard").hidden = true;
+  $("log").innerHTML = "";
+}
+</script>
+</body>
+</html>

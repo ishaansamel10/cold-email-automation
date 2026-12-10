@@ -1,0 +1,8 @@
+Subject: Quick question, {first_name}
+
+Hi {first_name},
+
+I saw you're a {role} and wanted to reach out...
+
+Best,
+Your Name

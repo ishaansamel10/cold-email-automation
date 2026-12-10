@@ -1,0 +1,49 @@
+# Cold Email Automation
+
+A small local web app for sending personalised cold emails through the Outlook app on a Mac.
+You supply the contacts (CSV), the email text, and your resume / cover letter; it fills in each
+contact's details and sends one email at a time with a random pause between sends.
+No AI APIs, and no Python packages beyond the standard library.
+
+## Requirements
+
+- macOS with **Microsoft Outlook** (Legacy Outlook mode, signed in to the account you send from).
+  "New Outlook" doesn't support the AppleScript the app uses.
+- Python 3.9+
+
+## Run it
+
+```bash
+python3 server.py
+```
+
+Then open <http://127.0.0.1:8765>. The first time you send, macOS asks to let Terminal control
+Outlook; allow it. Keep the terminal open while you use the page. Set `PORT=9000` to use another port.
+
+## Using the page
+
+1. **Contacts:** upload a CSV with an email column (`Email`, `Email ID`, …) and any others, e.g.
+   `First Name, Last Name, Role, Email ID`. Each column becomes a placeholder: `{first_name}`, `{role}`, …
+2. **Resume** (kept between sessions) and optional **cover letter** (cleared each time the page opens).
+3. **Email:** company, position, subject and body. `{company}` and `{position}` work as placeholders too.
+   - `**text**` is bold, and lines starting with `- ` become bullets. Pasting from ChatGPT, Google Docs or
+     Word keeps bold and lists.
+   - A generic opening like "Hello," is turned into `Hi {first_name},`. Contacts without a first name get "Hi there,".
+4. **Send test to me** sends the previewed email (with attachments) to your test address without logging it.
+   Type your own email in the test box once; it's remembered in `config.json`.
+5. **Send emails** sends with a random 20–60 s wait between emails (adjustable). People already emailed are skipped.
+
+The **History** tab groups every send by company, with search, a reply-status dropdown and CSV export.
+
+## Files
+
+| Path | What |
+|---|---|
+| `server.py` | Local web server and API |
+| `static/index.html` | The page |
+| `send_emails.py` | Sending, formatting and history logic; also a command-line sender (`python3 send_emails.py --help`) |
+| `contacts.csv`, `template.txt` | Samples for the command-line sender |
+
+Not committed (see `.gitignore`): `sent_log.csv` (your send history), `resume/`, `cover_letter/`,
+`config.json` (your settings, e.g. test address). Everything stays on your own Mac; emails go out
+from whichever account is the default in your Outlook.

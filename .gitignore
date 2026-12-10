@@ -1,0 +1,7 @@
+sent_log.csv
+__pycache__/
+resume/
+config.json
+cover_letter/
+*.tmp
+.DS_Store
