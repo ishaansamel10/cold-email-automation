@@ -32,6 +32,8 @@ Outlook; allow it. Keep the terminal open while you use the page. Set `PORT=9000
 4. **Send test to me** sends the previewed email (with attachments) to your test address without logging it.
    Type your own email in the test box once; it's remembered in `config.json`.
 5. **Send emails** sends with a random 20–60 s wait between emails (adjustable). People already emailed are skipped.
+6. **Schedule…** saves the batch (with copies of the attachments) to send at a chosen date and time.
+   Your Mac must be on with the server and Outlook running then; it won't idle-sleep while a batch is scheduled.
 
 The **History** tab groups every send by company, with search, a reply-status dropdown and CSV export.
 
@@ -45,5 +47,5 @@ The **History** tab groups every send by company, with search, a reply-status dr
 | `contacts.csv`, `template.txt` | Samples for the command-line sender |
 
 Not committed (see `.gitignore`): `sent_log.csv` (your send history), `resume/`, `cover_letter/`,
-`config.json` (your settings, e.g. test address). Everything stays on your own Mac; emails go out
+`config.json` (your settings, e.g. test address), `scheduled/` (saved batches). Everything stays on your own Mac; emails go out
 from whichever account is the default in your Outlook.

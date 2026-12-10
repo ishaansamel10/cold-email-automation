@@ -3,5 +3,6 @@ __pycache__/
 resume/
 config.json
 cover_letter/
+scheduled/
 *.tmp
 .DS_Store

@@ -133,6 +133,15 @@
               border-top: 1px dashed var(--line); flex-wrap: wrap; }
   .test-row input { flex: 1; min-width: 200px; }
   .ok-msg { color: var(--ok); font-size: 14px; margin-top: 8px; }
+  .sched-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px;
+               padding: 12px; background: #f5f3ff; border-radius: 8px; }
+  .sched-row input[type=datetime-local] { padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; font: inherit; }
+  .sched-item { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+                padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .sched-item:last-of-type { border-bottom: 0; }
+  .sched-item .when { font-weight: 700; }
+  .sched-item .what { color: var(--muted); font-size: 13px; }
+  .sched-item .err { color: var(--bad); font-size: 13px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -221,7 +230,16 @@
         <div class="error" id="error" hidden></div>
         <div class="row">
           <button class="primary" id="send" disabled>Send emails</button>
+          <button class="ghost" id="scheduleBtn" type="button" disabled>🕒 Schedule…</button>
           <button class="secondary" id="stop" hidden>Stop</button>
+        </div>
+        <div class="sched-row" id="schedRow" hidden>
+          <input type="datetime-local" id="schedAt">
+          <button class="link" type="button" id="schedTomorrow">Tomorrow 9 AM</button>
+          <button class="link" type="button" id="schedNextWeekday">Next weekday 9 AM</button>
+          <span style="flex:1"></span>
+          <button class="primary" type="button" id="schedConfirm">Schedule batch</button>
+          <button class="link" type="button" id="schedClose">Cancel</button>
         </div>
       </section>
     </div>
@@ -257,6 +275,13 @@
               <tbody id="rows"></tbody></table>
           </div>
         </div>
+      </section>
+
+      <section class="card" id="schedCard" hidden>
+        <h2>Scheduled</h2>
+        <div id="schedList"></div>
+        <div class="hint" style="margin-top:8px">Keep your Mac on with the server and Outlook running.
+          While something is scheduled, your Mac won't go to sleep on its own.</div>
       </section>
 
       <section class="card" id="progressCard" hidden>
@@ -461,6 +486,8 @@ function updateSendButton() {
   const missing = missingFiles();
   const noCompany = !$("company").value.trim();
   $("send").disabled = state.running || state.emails.length === 0 || missing.length > 0 || noCompany;
+  $("scheduleBtn").disabled = state.emails.length === 0 || missing.length > 0 || noCompany;
+  $("scheduleBtn").title = $("send").title;
   $("send").title = noCompany ? "Enter the company name first"
     : missing.length ? `Upload your ${SLOTS[missing[0]]} or untick 'Attach ${SLOTS[missing[0]]}'` : "";
 }
@@ -728,8 +755,9 @@ async function poll() {
     log.appendChild(d);
   });
   log.scrollTop = log.scrollHeight;
-  if (s.running) setTimeout(poll, 1000);
-  else refresh();   // update "already sent" counts
+  clearTimeout(state.pollTimer);
+  if (s.running) state.pollTimer = setTimeout(poll, 1000);
+  else { refresh(); loadSchedules(); }   // update "already sent" counts and the scheduled list
 }
 
 // Pick up a send that was already running (e.g. after a page reload).
@@ -838,6 +866,81 @@ function renderHistory() {
     box.appendChild(el);
   });
 }
+
+// --- Scheduling ---
+function toLocalInput(d) {   // Date -> "YYYY-MM-DDTHH:MM" in local time
+  const pad = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function at9(daysAhead, weekdayOnly) {
+  const d = new Date(); d.setDate(d.getDate() + daysAhead);
+  while (weekdayOnly && (d.getDay() === 0 || d.getDay() === 6)) d.setDate(d.getDate() + 1);
+  d.setHours(9, 0, 0, 0); return d;
+}
+$("scheduleBtn").onclick = () => {
+  const row = $("schedRow"); row.hidden = !row.hidden;
+  $("schedAt").min = toLocalInput(new Date());
+  if (!$("schedAt").value) $("schedAt").value = toLocalInput(at9(1, false));
+};
+$("schedClose").onclick = () => $("schedRow").hidden = true;
+$("schedTomorrow").onclick = () => $("schedAt").value = toLocalInput(at9(1, false));
+$("schedNextWeekday").onclick = () => $("schedAt").value = toLocalInput(at9(1, true));
+function fmtWhen(ms) {
+  return new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+function fmtIn(ms) {
+  const m = Math.round((ms - Date.now()) / 60000);
+  if (m <= 0) return "due now";
+  if (m < 60) return `in ${m} min`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `in ${h} h` : `in ${Math.round(h / 24)} days`;
+}
+$("schedConfirm").onclick = async () => {
+  const when = new Date($("schedAt").value);
+  if (isNaN(when)) return showError("Pick a date and time.");
+  if (when.getTime() < Date.now() + 30000) return showError("Pick a time in the future.");
+  const n = state.emails.length, names = attachmentNames();
+  const co = $("company").value.trim();
+  if (!confirm(`Schedule ${n} email${n === 1 ? "" : "s"} to ${co} for ${fmtWhen(when)}` +
+      (names.length ? ` with ${names.join(" and ")}` : " with no attachments") +
+      "?\n\nYour Mac must be on with the server and Outlook running at that time.")) return;
+  try {
+    await api("/api/schedule", { ...payload(), run_at: when.getTime() / 1000 });
+    $("schedRow").hidden = true; showError("");
+    flashNote(`Scheduled for ${fmtWhen(when)}. You can start over and set up the next company.`);
+    loadSchedules();
+  } catch (e) { showError(e.message); }
+};
+async function loadSchedules() {
+  const { scheduled } = await api("/api/schedule");
+  $("schedCard").hidden = !scheduled.length;
+  const box = $("schedList"); box.innerHTML = "";
+  scheduled.forEach(s => {
+    const ms = s.run_at * 1000, el = document.createElement("div");
+    el.className = "sched-item";
+    el.innerHTML = `<div><div class="when"></div><div class="what"></div><div class="err" hidden></div></div>
+                    <button class="link danger" type="button">Cancel</button>`;
+    el.querySelector(".when").textContent = s.status === "running" ? "Sending now…" : `${fmtWhen(ms)} · ${fmtIn(ms)}`;
+    el.querySelector(".what").textContent = [s.company + (s.position ? ` (${s.position})` : ""),
+      `${s.count} ${s.count === 1 ? "person" : "people"}`, s.attachments.join(", ")].filter(Boolean).join(" · ");
+    if (s.status === "failed") { const er = el.querySelector(".err"); er.hidden = false; er.textContent = "Couldn't start: " + s.error; }
+    const btn = el.querySelector("button");
+    btn.hidden = s.status === "running";
+    btn.textContent = s.status === "failed" ? "Remove" : "Cancel";
+    btn.onclick = async () => {
+      if (s.status !== "failed" && !confirm(`Cancel the batch for ${s.company} on ${fmtWhen(ms)}?`)) return;
+      try { await api(`/api/schedule/${s.id}/cancel`, {}); } catch (e) { alert(e.message); }
+      loadSchedules();
+    };
+    box.appendChild(el);
+  });
+}
+loadSchedules();
+// Every 15 s: refresh the list, and show progress if a scheduled batch has started.
+setInterval(async () => {
+  loadSchedules();
+  if (!state.running) { const s = await api("/api/status"); if (s.running) poll(); }
+}, 15000);
 
 function clearFinishedLog() {
   if (state.running) return;
