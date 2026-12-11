@@ -103,22 +103,30 @@ def load_contacts(path):
             sys.exit(f"{path}: {e}")
 
 
-GREETING_WITH_NAME = re.compile(r"\b(Hi|Hello|Hey|Dear)(\s+)\{first_name\}", re.I)
+GREETING_WITH_NAME = re.compile(r"\b(Hi|Hello|Hey|Dear|Good (?:morning|afternoon|evening))(\s+)\{first_name\}", re.I)
+
+
+def _no_name_greeting(m):
+    word = m.group(1)
+    if word.lower() == "dear":
+        return f"{word} Hiring Team"          # Dear Hiring Team,
+    if word.lower().startswith("good"):
+        return word                           # Good morning,
+    return f"{word} there"                    # Hi there, / Hello there,
 
 
 def personalize(template, row):
     """Prepare a template and contact for filling in:
     - 'JANE' / 'jane' -> 'Jane' (mixed case like 'McDonald' is left alone)
-    - no first name: 'Hi {first_name},' becomes 'Hi there,' ('Dear ...' becomes 'Dear Hiring Team')."""
+    - no first name: 'Hi/Hello {first_name},' becomes 'Hi/Hello there,', 'Dear ...' becomes
+      'Dear Hiring Team,' and 'Good morning {first_name},' becomes 'Good morning,'."""
     row = dict(row)
     for key in ("first_name", "last_name"):
         v = row.get(key, "")
         if v and (v.islower() or v.isupper()):
             row[key] = " ".join(w.capitalize() for w in v.split())
     if not row.get("first_name"):
-        template = GREETING_WITH_NAME.sub(
-            lambda m: f"{m.group(1)} Hiring Team" if m.group(1).lower() == "dear" else f"{m.group(1)} there",
-            template)
+        template = GREETING_WITH_NAME.sub(_no_name_greeting, template)
     return template, row
 
 

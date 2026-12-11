@@ -228,7 +228,8 @@
         <div class="label-row">
           <label for="body">Body</label>
           <span><button class="tool" id="boldBtn" type="button" title="Bold the selected text (⌘B)">B</button>
-                <button class="tool" id="bulletBtn" type="button" title="Turn selected lines into bullets" style="font-weight:400">• List</button></span>
+                <button class="tool" id="bulletBtn" type="button" title="Turn selected lines into bullets" style="font-weight:400">• List</button>
+                <button class="tool" id="greetBtn" type="button" title="Start the email with Hello {first_name}," style="font-weight:400">👋 Hello {first_name}</button></span>
         </div>
         <textarea id="body" autocomplete="off" placeholder="Hi {first_name},&#10;&#10;Paste your email here. A first line like &quot;Hello,&quot; becomes &quot;Hi {first_name},&quot; automatically."></textarea>
         <div class="hint">Formatting: <code>**bold**</code> for bold, start a line with <code>- </code> for a bullet.
@@ -325,14 +326,14 @@
       </section>
 
       <section class="card" id="schedCard" hidden>
-        <h2>Scheduled</h2>
+        <h2>Queue &amp; scheduled</h2>
         <div id="schedList"></div>
         <div class="hint" style="margin-top:8px">Keep your Mac on with the server and Outlook running.
           While something is scheduled, your Mac won't go to sleep on its own.</div>
       </section>
 
       <section class="card" id="progressCard" hidden>
-        <h2>Sending</h2>
+        <h2 id="progressTitle">Sending</h2>
         <div id="progressText" class="hint"></div>
         <div class="bar"><div id="barFill"></div></div>
         <div class="log" id="log"></div>
@@ -413,8 +414,8 @@ document.querySelectorAll('[id^="attach-"]').forEach(c => c.checked = true);
 
 // Start over: delete the uploaded resume and cover letter, then reload a clean page.
 $("startOver").onclick = async () => {
-  if (state.running) return alert("Wait for the current send to finish (or press Stop) first.");
-  if (!confirm("Start over? This clears the CSV, subject, body, and deletes the uploaded resume and cover letter.")) return;
+  if (!confirm("Start over? This clears the CSV, subject, body, and deletes the uploaded resume and cover letter." +
+      (state.running ? "\n\nThe batch that's sending now keeps going (it has its own copy of everything)." : ""))) return;
   try {
     await api("/api/reset", {});
     location.reload();
@@ -525,7 +526,7 @@ function renderToday() {
   $("statToday").textContent = state.sentToday;
 }
 function updateTestButton() {
-  $("testSend").disabled = state.running || state.testing || state.emails.length === 0 ||
+  $("testSend").disabled = state.testing || state.emails.length === 0 ||
     missingFiles().length > 0 || !$("testTo").value.trim();
 }
 $("testTo").oninput = updateTestButton;
@@ -533,11 +534,14 @@ function updateSendButton() {
   updateTestButton();
   const missing = missingFiles();
   const noCompany = !$("company").value.trim();
-  $("send").disabled = state.running || state.emails.length === 0 || missing.length > 0 || noCompany;
-  $("scheduleBtn").disabled = state.emails.length === 0 || missing.length > 0 || noCompany;
-  $("scheduleBtn").title = $("send").title;
+  $("send").disabled = state.emails.length === 0 || missing.length > 0 || noCompany;
+  // While a batch is sending, Send queues this one to start right after it.
+  $("send").textContent = state.running ? "Add to queue" : "Send emails";
+  $("scheduleBtn").disabled = $("send").disabled;
   $("send").title = noCompany ? "Enter the company name first"
-    : missing.length ? `Upload your ${SLOTS[missing[0]]} or untick 'Attach ${SLOTS[missing[0]]}'` : "";
+    : missing.length ? `Upload your ${SLOTS[missing[0]]} or untick 'Attach ${SLOTS[missing[0]]}'`
+    : state.running ? "Starts automatically when the current batch finishes" : "";
+  $("scheduleBtn").title = $("send").title;
 }
 document.querySelectorAll(".slot").forEach(setupSlot);
 
@@ -605,9 +609,30 @@ const GENERIC_GREETING = /^[ \t]*(?:hello|hi|hey|hi there|hello there|hey there|
 function personalGreeting(text) {
   const m = text.match(GENERIC_GREETING);
   if (!m) return text;
-  flashNote(`Changed "${m[0].trim()}" to "Hi {first_name}," so each email is personal.`);
-  return "Hi {first_name}," + text.slice(m[0].length);   // keeps the line breaks that follow
+  const greeting = `${greetingWord(m[0])} {first_name},`;
+  flashNote(`Changed "${m[0].trim()}" to "${greeting}" so each email is personal.`);
+  return greeting + text.slice(m[0].length);   // keeps the line breaks that follow
 }
+// Keep the word you used: "Hello," -> Hello, "Dear Hiring Manager," -> Dear, "Good morning," -> Good morning.
+function greetingWord(line) {
+  const g = line.trim().toLowerCase().replace(/[,!.:]$/, "").trim();
+  if (g.startsWith("good ")) return "Good " + g.split(/\s+/)[1];
+  if (g.startsWith("dear")) return "Dear";
+  if (g.startsWith("hey")) return "Hey";
+  if (g === "hi" || g.startsWith("hi ")) return "Hi";
+  return "Hello";          // hello, greetings, to whom it may concern
+}
+
+// 👋 button: make the first line "Hello {first_name}," (replacing a greeting that's already there).
+const NAME_GREETING = /^[ \t]*(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))[ \t]+\{first_name\}[ \t]*[,!.:]?[ \t]*(?=\n|$)/i;
+$("greetBtn").onclick = () => {
+  const f = $("body"), v = f.value, greeting = "Hello {first_name},";
+  const m = v.match(NAME_GREETING) || v.match(GENERIC_GREETING);
+  if (m) f.setSelectionRange(0, m[0].length);       // replace the existing greeting
+  else f.setSelectionRange(0, 0);
+  insertText(f, m ? greeting : greeting + "\n\n");
+  f.setSelectionRange(f.value.length, f.value.length);
+};
 function flashNote(msg) {
   const el = $("testMsg");
   el.textContent = "✓ " + msg; el.hidden = false;
@@ -763,11 +788,20 @@ $("send").onclick = async () => {
   const lo = num("minDelay", 20), hi = Math.max(lo, num("maxDelay", 60));
   const mins = Math.round(((count - 1) * (lo + hi) / 2) / 60);
   const eta = count > 1 ? `\n\nThis takes about ${mins < 1 ? "under a minute" : mins + " min"} (waiting ${lo}–${hi}s between emails). Keep Outlook and this page's server running.` : "";
-  if (!confirm(`Send ${count} email${count === 1 ? "" : "s"} to ${co}${pos ? " (" + pos + ")" : ""}${att} through Outlook now?${eta}${prior}`)) return;
+  const verb = state.running ? "Queue" : "Send";
+  const when = state.running ? " to start as soon as the current batch finishes" : " through Outlook now";
+  if (!confirm(`${verb} ${count} email${count === 1 ? "" : "s"} to ${co}${pos ? " (" + pos + ")" : ""}${att}${when}?${eta}${prior}`)) return;
   try {
-    await api("/api/send", payload());
-    $("log").innerHTML = "";
-    poll();
+    const r = await api("/api/send", payload());
+    if (r.queued) {
+      flashNote(`Queued ${r.queued} email${r.queued === 1 ? "" : "s"} to ${co}` +
+        (r.ahead ? ` (${r.ahead} batch${r.ahead === 1 ? "" : "es"} ahead).` : ".") + " You can start over and set up the next one.");
+      loadSchedules();
+    } else {
+      $("log").innerHTML = "";
+      poll();
+      loadSchedules();
+    }
   } catch (e) { showError(e.message); }
 };
 $("stop").onclick = () => api("/api/stop", {});
@@ -827,6 +861,7 @@ async function poll() {
   const s = await api("/api/status");
   state.running = s.running;
   $("progressCard").hidden = false;
+  $("progressTitle").textContent = s.label ? `${s.running ? "Sending" : "Sent"}: ${s.label}` : "Sending";
   updateSendButton();
   $("stop").hidden = !s.running;
   const done = s.sent + s.failed;
@@ -845,7 +880,13 @@ async function poll() {
   log.scrollTop = log.scrollHeight;
   clearTimeout(state.pollTimer);
   if (s.running) state.pollTimer = setTimeout(poll, 1000);
-  else { refresh(); loadSchedules(); loadFollowups(); }   // update counts and the lists
+  else {
+    refresh(); loadFollowups();   // update counts and the lists
+    // If another batch is queued it starts right away: switch the progress over to it.
+    const { scheduled } = await api("/api/schedule");
+    renderSchedules(scheduled);
+    if (scheduled.some(x => x.now)) state.pollTimer = setTimeout(poll, 1500);
+  }
 }
 
 // Pick up a send that was already running (e.g. after a page reload).
@@ -1114,7 +1155,9 @@ loadFollowups();
 setInterval(loadFollowups, 30000);
 
 async function loadSchedules() {
-  const { scheduled } = await api("/api/schedule");
+  renderSchedules((await api("/api/schedule")).scheduled);
+}
+function renderSchedules(scheduled) {
   $("schedCard").hidden = !scheduled.length;
   const box = $("schedList"); box.innerHTML = "";
   scheduled.forEach(s => {
@@ -1122,7 +1165,8 @@ async function loadSchedules() {
     el.className = "sched-item";
     el.innerHTML = `<div><div class="when"></div><div class="what"></div><div class="err" hidden></div></div>
                     <button class="link danger" type="button">Cancel</button>`;
-    el.querySelector(".when").textContent = s.status === "running" ? "Sending now…" : `${fmtWhen(ms)} · ${fmtIn(ms)}`;
+    el.querySelector(".when").textContent = s.status === "running" ? "Sending now…"
+      : s.now ? "Queued · starts when the current batch finishes" : `${fmtWhen(ms)} · ${fmtIn(ms)}`;
     el.querySelector(".what").textContent = [s.company + (s.position ? ` (${s.position})` : ""),
       `${s.count} ${s.count === 1 ? "person" : "people"}`, s.attachments.join(", ")].filter(Boolean).join(" · ");
     if (s.status === "failed") { const er = el.querySelector(".err"); er.hidden = false; er.textContent = "Couldn't start: " + s.error; }

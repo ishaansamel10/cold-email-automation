@@ -32,6 +32,8 @@ Outlook; allow it. Keep the terminal open while you use the page. Set `PORT=9000
 4. **Send test to me** sends the previewed email (with attachments) to your test address without logging it.
    Type your own email in the test box once; it's remembered in `config.json`.
 5. **Send emails** sends with a random 20–60 s wait between emails (adjustable). People already emailed are skipped.
+   Each batch keeps its own copy of everything, so while it sends you can **Start over** and set up the next
+   company; clicking **Add to queue** starts that one as soon as the current batch finishes.
 6. **Schedule…** saves the batch (with copies of the attachments) to send at a chosen date and time.
    Your Mac must be on with the server and Outlook running then; it won't idle-sleep while a batch is scheduled.
 

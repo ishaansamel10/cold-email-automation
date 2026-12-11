@@ -37,7 +37,8 @@ LABELS = {"resume": "resume", "cover_letter": "cover letter"}
 OPTIONAL_SLOTS = {"cover_letter"}   # attached if uploaded, never required
 
 job_lock = threading.Lock()
-job = {"running": False, "stop": False, "total": 0, "sent": 0, "failed": 0, "skipped": 0, "events": [], "next_at": None}
+job = {"running": False, "stop": False, "total": 0, "sent": 0, "failed": 0, "skipped": 0, "events": [],
+       "next_at": None, "label": ""}
 fu_state = {"last_reminder": 0}   # when the last "follow-ups due" notification was shown
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _me = {}   # cached Outlook address
@@ -84,13 +85,13 @@ def fill(template, row, what):
 
 def build(data):
     """Turn the form data into the list of emails to send."""
-    subject, body = data.get("subject", "").strip(), data.get("body", "")
+    subject, body = (data.get("subject") or "").strip(), data.get("body") or ""
     if not subject:
         raise InputError("Subject is empty.")
     if not body.strip():
         raise InputError("Email body is empty.")
-    company, position = data.get("company", "").strip(), data.get("position", "").strip()
-    contacts, columns = parse_csv(data.get("csv", ""))
+    company, position = (data.get("company") or "").strip(), (data.get("position") or "").strip()
+    contacts, columns = parse_csv(data.get("csv") or "")
     for c in contacts:
         # The Company / Position boxes win; otherwise use a CSV column if there is one.
         c["company"] = company or c.get("company", "")
@@ -169,14 +170,7 @@ def all_files():
     return {slot: file_info(slot) for slot in ATTACHMENT_SLOTS}
 
 
-def ensure_not_sending():
-    # The running send reads these files, so don't swap them mid-batch.
-    if job["running"]:
-        raise InputError("Wait for the current send to finish before changing attachments.")
-
-
 def save_file(slot, data):
-    ensure_not_sending()
     name = re.sub(r"[^\w.\- ()]+", "_", Path(data.get("name", "")).name).strip(" .")
     if not name:
         raise InputError("The file has no name.")
@@ -195,7 +189,6 @@ def save_file(slot, data):
 
 
 def delete_file(slot):
-    ensure_not_sending()
     folder = ATTACHMENT_SLOTS[slot]
     if folder.exists():
         for f in folder.iterdir():
@@ -209,11 +202,11 @@ def guarded(fn, on_done=None):
     except Exception as ex:      # never leave the job stuck as "running"
         job["events"].append({"type": "failed", "text": f"Send stopped by an error: {ex}"})
     finally:
+        fu.cleanup_files()
         job["running"] = False
         job["next_at"] = None
         if on_done:
             on_done()
-        fu.cleanup_files()
 
 
 def run_job(emails, min_delay, max_delay, attachments, on_done=None, fu_files=()):
@@ -233,6 +226,14 @@ def wait_between(min_delay, max_delay):
 def _run_job(emails, min_delay, max_delay, attachments, fu_files=()):
     att_names = ", ".join(Path(a).name for a in attachments)
     bid, fu_copies = fu.new_batch(fu_files) if any(e.get("followup_body") for e in emails) else (None, [])
+    try:
+        _send_all(emails, min_delay, max_delay, attachments, att_names, bid, fu_copies)
+    finally:
+        if bid:
+            fu.release(bid)
+
+
+def _send_all(emails, min_delay, max_delay, attachments, att_names, bid, fu_copies):
     for i, e in enumerate(emails, 1):
         if job["stop"]:
             job["events"].append({"type": "info", "text": "Stopped by you."})
@@ -283,7 +284,8 @@ def start_followups(company):
     with job_lock:
         if job["running"]:
             raise InputError("A send is already running. Try again when it finishes.")
-        job.update(running=True, stop=False, total=len(items), sent=0, failed=0, skipped=0, events=[], next_at=None)
+        job.update(running=True, stop=False, total=len(items), sent=0, failed=0, skipped=0, events=[], next_at=None,
+                   label=f"Follow-ups for {items[0]['company'] or 'your contacts'}")
     threading.Thread(target=guarded, args=(lambda: _run_followups(items),), daemon=True).start()
     return len(items)
 
@@ -345,7 +347,7 @@ def _run_followups(items):
 
 def setup_followups(data):
     """Queue follow-ups for an earlier batch (e.g. one sent before this feature existed)."""
-    company = data.get("company", "").strip()
+    company = (data.get("company") or "").strip()
     template = data.get("body", "").strip()
     if not company:
         raise InputError("Which company?")
@@ -406,21 +408,25 @@ def save_schedule(s):
 
 
 def public_schedule(s):
-    return {k: s.get(k) for k in ("id", "run_at", "company", "position", "count", "attachments", "status", "error")}
+    return {k: s.get(k) for k in ("id", "run_at", "company", "position", "count", "attachments", "status", "error", "now")}
 
 
-def create_schedule(data):
+def create_schedule(data, now=False):
+    """now=True is the Send button: start right away, or after the batch that's sending."""
     plan = build(data)
-    if not data.get("company", "").strip():
+    if not (data.get("company") or "").strip():
         raise InputError("Enter the company name, so this batch shows up in your history.")
     if not plan["emails"]:
         raise InputError("Nobody to send to (everyone in the CSV was already sent).")
-    try:
-        run_at = float(data.get("run_at"))
-    except (TypeError, ValueError):
-        raise InputError("Pick a date and time.")
-    if run_at < time.time() + 30:
-        raise InputError("Pick a time in the future.")
+    if now:
+        run_at = time.time()
+    else:
+        try:
+            run_at = float(data.get("run_at"))
+        except (TypeError, ValueError):
+            raise InputError("Pick a date and time.")
+        if run_at < time.time() + 30:
+            raise InputError("Pick a time in the future.")
     attachments = resolve_attachments(data)
     sid = uuid.uuid4().hex[:8]
     folder = SCHEDULE_DIR / sid
@@ -433,8 +439,8 @@ def create_schedule(data):
         copies.append(str(dest.relative_to(folder)))
         if a in fu_wanted:
             fu_copy.append(copies[-1])
-    s = {"followup_files": fu_copy, "id": sid, "run_at": run_at, "created": time.time(), "status": "waiting", "error": "",
-         "company": data.get("company", "").strip(), "position": data.get("position", "").strip(),
+    s = {"followup_files": fu_copy, "now": now, "id": sid, "run_at": run_at, "created": time.time(), "status": "waiting", "error": "",
+         "company": (data.get("company") or "").strip(), "position": (data.get("position") or "").strip(),
          "count": len(plan["emails"]), "attachments": [Path(c).name for c in copies], "files": copies,
          "payload": {k: data.get(k) for k in ("csv", "subject", "body", "company", "position",
                                               "min_delay", "max_delay", "skip_sent", "followup")}}
@@ -468,17 +474,21 @@ def start_due_schedules():
             for f in files:
                 if not f.exists():
                     raise InputError(f"Attachment copy missing: {f.name}")
-        except InputError as e:
+        except Exception as e:                  # a broken batch must never block the queue
             s.update(status="failed", error=str(e)); save_schedule(s)
             continue
         with job_lock:
             if job["running"]:
                 return                          # try again once the current send finishes
             job.update(running=True, stop=False, total=len(plan["emails"]),
-                       sent=0, failed=0, skipped=0, events=[], next_at=None)
+                       sent=0, failed=0, skipped=0, events=[], next_at=None, label=s["company"])
         late = now - s["run_at"]
-        label = f"Scheduled batch for {s['company']} ({fmt_time(s['run_at'])}) started"
-        job["events"].append({"type": "info", "text": label + (f", {round(late / 60)} min late." if late > 120 else ".")})
+        if s.get("now"):
+            if late > 5:
+                job["events"].append({"type": "info", "text": f"Queued batch for {s['company']} started."})
+        else:
+            label = f"Scheduled batch for {s['company']} ({fmt_time(s['run_at'])}) started"
+            job["events"].append({"type": "info", "text": label + (f", {round(late / 60)} min late." if late > 120 else ".")})
         s["status"] = "running"; save_schedule(s)
         if not plan["emails"]:
             job["events"].append({"type": "info", "text": "Everyone in it was already emailed."})
@@ -487,6 +497,7 @@ def start_due_schedules():
         def done(folder=folder):
             shutil.rmtree(folder, ignore_errors=True)
             update_keep_awake()
+            start_due_schedules()       # next batch in the queue, straight away
         fu_files = [folder / f for f in s.get("followup_files", [])]
         threading.Thread(target=run_job, args=(plan["emails"], lo, hi, files, done, fu_files), daemon=True).start()
         return
@@ -574,7 +585,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/files":
             self.reply(200, all_files())
         elif self.path == "/api/status":
-            status = {k: job[k] for k in ("running", "total", "sent", "failed", "skipped", "events")}
+            status = {k: job[k] for k in ("running", "total", "sent", "failed", "skipped", "events", "label")}
             status["next_in"] = max(0, round(job["next_at"] - time.time())) if job["next_at"] else None
             self.reply(200, status)
         elif self.path == "/api/schedule":
@@ -603,22 +614,15 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/preview":
                 return self.reply(200, build(data))
             if self.path == "/api/send":
-                plan = build(data)
-                if not data.get("company", "").strip():
-                    raise InputError("Enter the company name, so this batch shows up in your history.")
-                if not plan["emails"]:
-                    raise InputError("Nobody to send to (everyone in the CSV was already sent).")
-                lo, hi = pacing(data)
-                attachments = resolve_attachments(data)
-                emails = plan["emails"]
-                with job_lock:
-                    if job["running"]:
-                        return self.reply(409, {"error": "A send is already running."})
-                    job.update(running=True, stop=False, total=len(emails),
-                               sent=0, failed=0, skipped=0, events=[], next_at=None)
-                threading.Thread(target=run_job, args=(emails, lo, hi, attachments, None,
-                                                       followup_files(data, attachments)), daemon=True).start()
-                return self.reply(200, {"started": len(emails)})
+                # Saved with its own copy of the attachments (like a scheduled batch), so you can
+                # start over or change files right away. Starts now, or after the current batch.
+                s = create_schedule(data, now=True)
+                start_due_schedules()
+                status = json.loads((SCHEDULE_DIR / s["id"] / "job.json").read_text())["status"]
+                ahead = sum(1 for x in list_schedules() if x["status"] == "waiting" and x["id"] != s["id"]
+                            and x["run_at"] <= s["run_at"])
+                return self.reply(200, {"started": s["count"]} if status == "running"
+                                  else {"queued": s["count"], "ahead": ahead})
             if self.path == "/api/schedule":
                 return self.reply(200, public_schedule(create_schedule(data)))
             m = re.fullmatch(r"/api/schedule/([^/]+)/cancel", self.path)
@@ -630,8 +634,6 @@ class Handler(BaseHTTPRequestHandler):
                 to = data.get("test_to", "").strip()
                 if not EMAIL_RE.match(to):
                     raise InputError("Enter a valid address to send the test to.")
-                if job["running"]:
-                    raise InputError("Wait for the current send to finish first.")
                 plan = build(data)
                 if not plan["emails"]:
                     raise InputError("Nothing to preview, so nothing to test.")
@@ -691,7 +693,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, row)
             if self.path == "/api/reset":
                 # Start over: remove every uploaded file (resume and cover letter).
-                ensure_not_sending()
+                # Safe during a send: every batch sends from its own copies.
                 for slot in ATTACHMENT_SLOTS:
                     delete_file(slot)
                 return self.reply(200, all_files())

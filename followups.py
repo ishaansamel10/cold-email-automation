@@ -37,6 +37,7 @@ AUTO_REPLY = re.compile(r"automatic reply|auto[- ]?reply|autoreply|out of (the )
                         r"mail delivery|returned mail|not delivered", re.I)
 
 _lock = threading.RLock()
+_active = set()   # batches still sending: their files are in use even before any follow-up is queued
 
 
 # --- storage -------------------------------------------------------------------
@@ -59,6 +60,8 @@ def save(items):
 def new_batch(files):
     """Start a batch: copy its attachments so later uploads don't change them. Returns (batch id, copies)."""
     bid = uuid.uuid4().hex[:8]
+    with _lock:
+        _active.add(bid)
     copies = []
     for i, f in enumerate(files):
         dest = FILES_DIR / bid / f"file{i}" / Path(f).name
@@ -66,6 +69,13 @@ def new_batch(files):
         shutil.copy2(f, dest)
         copies.append(str(dest))
     return bid, copies
+
+
+def release(bid):
+    """The batch has finished sending; its files can be cleaned up once no follow-up needs them."""
+    with _lock:
+        _active.discard(bid)
+    cleanup_files()
 
 
 def add(bid, row, body, original_body, files, due=None):
@@ -111,11 +121,12 @@ def cancel(company=None, batch=None, item_id=None):
 
 def cleanup_files():
     """Delete attachment copies no pending follow-up needs any more."""
-    needed = {it["batch"] for it in load() if it["status"] == "pending"}
-    if FILES_DIR.exists():
-        for d in FILES_DIR.iterdir():
-            if d.is_dir() and d.name not in needed:
-                shutil.rmtree(d, ignore_errors=True)
+    with _lock:
+        needed = {it["batch"] for it in load() if it["status"] == "pending"} | _active
+        if FILES_DIR.exists():
+            for d in FILES_DIR.iterdir():
+                if d.is_dir() and d.name not in needed:
+                    shutil.rmtree(d, ignore_errors=True)
 
 
 def due_now():
