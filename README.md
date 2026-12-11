@@ -35,7 +35,13 @@ Outlook; allow it. Keep the terminal open while you use the page. Set `PORT=9000
 6. **Schedule…** saves the batch (with copies of the attachments) to send at a chosen date and time.
    Your Mac must be on with the server and Outlook running then; it won't idle-sleep while a batch is scheduled.
 
-The **History** tab groups every send by company, with search, a reply-status dropdown and CSV export.
+7. **Follow up after 1 week** (on by default): exactly 7 days after each email, anyone who hasn't replied
+   gets your follow-up text as "Re: <subject>" with the first email quoted (and your resume again, optionally).
+   Before sending, your Outlook inbox and junk folder are checked; anyone who wrote back (auto-replies don't count)
+   or is marked Replied / Interview / Rejected in History is skipped. Upcoming follow-ups are listed on the Send tab.
+
+The **History** tab groups every send by company, with search, a reply-status dropdown, each person's follow-up
+status and CSV export. "Set up follow-ups" on a company adds follow-ups for a batch sent earlier.
 
 ## Files
 
@@ -47,5 +53,5 @@ The **History** tab groups every send by company, with search, a reply-status dr
 | `contacts.csv`, `template.txt` | Samples for the command-line sender |
 
 Not committed (see `.gitignore`): `sent_log.csv` (your send history), `resume/`, `cover_letter/`,
-`config.json` (your settings, e.g. test address), `scheduled/` (saved batches). Everything stays on your own Mac; emails go out
+`config.json` (your settings, e.g. test address), `scheduled/` (saved batches), `followups/` (queued follow-ups). Everything stays on your own Mac; emails go out
 from whichever account is the default in your Outlook.

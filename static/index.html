@@ -142,6 +142,26 @@
   .sched-item .when { font-weight: 700; }
   .sched-item .what { color: var(--muted); font-size: 13px; }
   .sched-item .err { color: var(--bad); font-size: 13px; }
+  .fu-box { margin-top: 18px; padding: 14px; border: 1px solid #e4e0fb; background: #faf9ff; border-radius: 10px; }
+  .fu-box > label { margin: 0; font-weight: 500; display: flex; gap: 8px; align-items: center; }
+  .fu-box textarea { min-height: 150px; margin-top: 10px; }
+  .fu-box .row { margin-top: 8px; }
+  .fu-preview { margin-top: 14px; border: 1px dashed #c9c2f5; border-radius: 8px; overflow: hidden; }
+  .fu-preview .head { background: #f5f3ff; padding: 8px 14px; font-size: 13px; color: #5b4bc4; }
+  .fu-preview .body { padding: 12px 14px; font-size: 14px; }
+  .fu-preview blockquote { margin: 4px 0 0; }
+  .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px;
+         font-weight: 600; background: #f5f3ff; color: #5b4bc4; }
+  .fu-cell { font-size: 12px; color: var(--muted); }
+  .fu-cell.pending { color: #5b4bc4; } .fu-cell.sent { color: var(--ok); }
+  .group-actions { display: flex; gap: 14px; padding: 8px 6px 2px; font-size: 13px; }
+  .due-banner { border: 1px solid #f3d38a; background: #fffbeb; border-radius: 12px; padding: 14px 18px; margin-bottom: 18px; }
+  .due-item + .due-item { border-top: 1px solid #f3e3b5; margin-top: 12px; padding-top: 12px; }
+  .due-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .due-head .t { font-weight: 700; } .due-head .s { color: #7a5200; font-size: 13px; }
+  .due-actions { display: flex; gap: 12px; align-items: center; }
+  .due-review { margin-top: 10px; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font-size: 14px; }
+  .due-review .who { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -162,6 +182,8 @@
     </div>
     <button class="ghost" id="startOver" type="button" title="Clear everything, including the resume">↻ Start over</button>
   </div>
+
+  <div class="due-banner" id="dueBanner" hidden></div>
 
   <nav class="tabs">
     <button type="button" data-view="send" class="active">Send</button>
@@ -212,6 +234,22 @@
         <div class="hint">Formatting: <code>**bold**</code> for bold, start a line with <code>- </code> for a bullet.
           Click a column below to insert it where your cursor is.</div>
         <div class="chips" id="chips"><span class="hint">Upload a CSV to see its columns.</span></div>
+
+        <div class="fu-box">
+          <label><input type="checkbox" id="fuEnabled" checked> <span><b>Remind me to follow up after 1 week</b> with anyone who hasn't replied</span></label>
+          <div id="fuFields">
+            <textarea id="fuBody" autocomplete="off"></textarea>
+            <div class="row">
+              <label><input type="checkbox" id="fuAttach" checked> Attach resume again</label>
+              <button class="link" type="button" id="fuReset">Reset to default text</button>
+              <button class="link" type="button" id="fuTest">✉ Send test follow-up to me</button>
+            </div>
+            <div class="hint">Nothing is sent automatically. Exactly 7 days after each email you get a reminder
+              (Mac notification + a banner here) to review and send this follow-up, as "Re: your subject" with your first
+              email quoted below. Anyone who replied (your Outlook inbox is checked) or is marked Replied, Interview or
+              Rejected in History is skipped. Your follow-up text is remembered.</div>
+          </div>
+        </div>
 
         <div class="row">
           <label>Wait <input class="num" type="number" id="minDelay" value="20" min="0" step="5"> –
@@ -265,6 +303,10 @@
             </div>
             <div class="body" id="pvBody"></div>
           </div>
+          <div class="fu-preview" id="fuPreview" hidden>
+            <div class="head">↩ Follow-up · <span id="fuWhen"></span> · Subject: <span id="fuSubject"></span></div>
+            <div class="body" id="fuPvBody"></div>
+          </div>
           <div class="nav">
             <button id="prev">‹ Prev</button>
             <span id="pvIndex"></span>
@@ -275,6 +317,11 @@
               <tbody id="rows"></tbody></table>
           </div>
         </div>
+      </section>
+
+      <section class="card" id="fuCard" hidden>
+        <h2>Follow-up reminders</h2>
+        <div id="fuList"></div>
       </section>
 
       <section class="card" id="schedCard" hidden>
@@ -378,6 +425,7 @@ function num(id, fallback) { const v = parseFloat($(id).value); return isNaN(v) 
 function payload() {
   return { csv: state.csv, subject: $("subject").value, body: $("body").value,
            company: $("company").value, position: $("position").value,
+           followup: { enabled: $("fuEnabled").checked, body: $("fuBody").value, attach_resume: $("fuAttach").checked },
            min_delay: num("minDelay", 20), max_delay: Math.max(num("minDelay", 20), num("maxDelay", 60)), skip_sent: $("skipSent").checked,
            attach: { resume: wants("resume"), cover_letter: wants("cover_letter") } };
 }
@@ -510,6 +558,7 @@ function renderPrior() {
 let lastField = $("body");
 $("subject").onfocus = () => lastField = $("subject");
 $("body").onfocus = () => lastField = $("body");
+$("fuBody").onfocus = () => lastField = $("fuBody");
 
 function renderChips(columns) {
   const box = $("chips");
@@ -677,6 +726,13 @@ function renderPreview() {
   $("pvTo").textContent = e.to;
   $("pvSubject").textContent = e.subject;
   $("pvBody").innerHTML = e.html;   // built and HTML-escaped by the server
+  $("fuPreview").hidden = !e.followup_html;
+  if (e.followup_html) {
+    $("fuWhen").textContent = "reminder on " + fmtWhen(Date.now() + 7 * 864e5).replace(/,? \d+:\d+.*$/, "") + " if no reply" +
+      ($("fuAttach").checked && state.files.resume && wants("resume") ? " · 📎 " + state.files.resume.name : "");
+    $("fuSubject").textContent = e.followup_subject;
+    $("fuPvBody").innerHTML = e.followup_html;   // built and HTML-escaped by the server
+  }
   const names = attachmentNames(), missing = missingFiles();
   $("pvAttachRow").hidden = !names.length && !missing.length;
   $("pvAttach").textContent = [...names.map(n => "📎 " + n),
@@ -717,7 +773,38 @@ $("send").onclick = async () => {
 $("stop").onclick = () => api("/api/stop", {});
 
 // Test address: each person adds their own once; it's saved in config.json on their Mac.
-api("/api/settings").then(s => { $("testTo").value = s.test_address || ""; updateTestButton(); });
+api("/api/settings").then(s => {
+  $("testTo").value = s.test_address || ""; updateTestButton();
+  $("fuBody").value = s.followup_body; state.fuDefault = s.followup_default;
+  $("fuEnabled").checked = s.followup_enabled; $("fuAttach").checked = s.followup_attach_resume;
+  $("fuFields").hidden = !s.followup_enabled;
+});
+// --- Follow-up settings (saved in config.json) ---
+let fuSaveTimer;
+function saveFollowupSettings() {
+  clearTimeout(fuSaveTimer);
+  fuSaveTimer = setTimeout(() => api("/api/settings", { followup_body: $("fuBody").value,
+    followup_enabled: $("fuEnabled").checked, followup_attach_resume: $("fuAttach").checked }), 500);
+}
+$("fuEnabled").onchange = () => { $("fuFields").hidden = !$("fuEnabled").checked; saveFollowupSettings(); onEdit(); };
+$("fuAttach").onchange = () => { saveFollowupSettings(); renderPreview(); };
+$("fuBody").oninput = () => { saveFollowupSettings(); onEdit(); };
+$("fuReset").onclick = () => {
+  if (!confirm("Replace your follow-up text with the default?")) return;
+  $("fuBody").value = state.fuDefault || ""; saveFollowupSettings(); onEdit();
+};
+$("fuTest").onclick = async () => {
+  const to = $("testTo").value.trim();
+  if (!to) return showError("Add your own email in the test box below first.");
+  if (!state.emails.length) return showError("Upload a CSV and write your email first.");
+  $("fuTest").textContent = "Sending…";
+  try {
+    const r = await api("/api/test-send", { ...payload(), test_to: to, index: state.idx, kind: "followup" });
+    flashNote(`Test follow-up sent to ${r.sent_to} (as ${r.as} would get it a week from now).`);
+    showError("");
+  } catch (e) { showError(e.message); }
+  $("fuTest").textContent = "✉ Send test follow-up to me";
+};
 $("testTo").addEventListener("change", async () => {
   const addr = $("testTo").value.trim();
   try { await api("/api/settings", { test_address: addr }); showError(""); }
@@ -743,9 +830,10 @@ async function poll() {
   updateSendButton();
   $("stop").hidden = !s.running;
   const done = s.sent + s.failed;
-  $("progressText").textContent = `${done} of ${s.total} processed · ${s.sent} sent · ${s.failed} failed` +
+  $("progressText").textContent = `${done + (s.skipped || 0)} of ${s.total} processed · ${s.sent} sent · ${s.failed} failed` +
+    (s.skipped ? ` · ${s.skipped} skipped (replied)` : "") +
     (s.running && s.next_in != null ? ` · next email in ${s.next_in}s` : "");
-  $("barFill").style.width = s.total ? `${(100 * done) / s.total}%` : "0";
+  $("barFill").style.width = s.total ? `${(100 * (done + (s.skipped || 0))) / s.total}%` : "0";
   const log = $("log");
   log.innerHTML = "";
   s.events.forEach(ev => {
@@ -757,7 +845,7 @@ async function poll() {
   log.scrollTop = log.scrollHeight;
   clearTimeout(state.pollTimer);
   if (s.running) state.pollTimer = setTimeout(poll, 1000);
-  else { refresh(); loadSchedules(); }   // update "already sent" counts and the scheduled list
+  else { refresh(); loadSchedules(); loadFollowups(); }   // update counts and the lists
 }
 
 // Pick up a send that was already running (e.g. after a page reload).
@@ -827,8 +915,35 @@ function renderHistory() {
     el.innerHTML = `<button class="group-head" type="button">
         <div><div class="co"></div><div class="meta"></div></div><span class="caret">›</span></button>
       <div class="group-body"><table><thead><tr><th>Date</th><th>Name</th><th>Title</th><th>Email</th>
-        <th>Position</th><th>Status</th><th>Reply</th></tr></thead><tbody></tbody></table></div>`;
+        <th>Position</th><th>Status</th><th>Reply</th><th>Follow-up</th></tr></thead><tbody></tbody></table>
+        <div class="group-actions"></div></div>`;
     el.querySelector(".co").textContent = g.name;
+    // Follow-up actions for this company
+    const acts = el.querySelector(".group-actions");
+    const pending = g.rows.filter(r => r.followup && r.followup.status === "pending").length;
+    const eligible = g.rows.filter(r => r.status === "sent" && !r.kind && !r.followup && ["", "No reply"].includes(r.reply)).length;
+    if (g.name !== "No company" && eligible) {
+      const b = document.createElement("button"); b.className = "link"; b.type = "button";
+      b.textContent = `🔔 Remind me to follow up with ${eligible} ${eligible === 1 ? "person" : "people"}`;
+      b.onclick = async () => {
+        if (!$("fuBody").value.trim()) return alert("Write your follow-up text on the Send tab first.");
+        if (!confirm(`Remind you to follow up with ${eligible} ${eligible === 1 ? "person" : "people"} at ${g.name} who haven't replied, ` +
+          `one week after each original email (or right away, if that's already passed)? Nothing is sent until you click Send.` +
+          ($("fuAttach").checked ? "\n\nYour current resume will be attached." : ""))) return;
+        try {
+          const r = await api("/api/followups/setup", { company: g.name, body: $("fuBody").value, attach_resume: $("fuAttach").checked });
+          alert(`Reminder set for ${r.count} ${r.count === 1 ? "person" : "people"}: ${fmtWhen(r.first_due * 1000)}.`);
+          loadHistory(); loadFollowups();
+        } catch (e) { alert(e.message); }
+      };
+      acts.appendChild(b);
+    }
+    if (pending) {
+      const b = document.createElement("button"); b.className = "link danger"; b.type = "button";
+      b.textContent = `Cancel ${pending} follow-up reminder${pending === 1 ? "" : "s"}`;
+      b.onclick = () => cancelFollowups(g.name);
+      acts.appendChild(b);
+    }
     el.querySelector(".meta").textContent = [positions, `${people} ${people === 1 ? "person" : "people"}`,
       failed ? `${failed} failed` : "", dates.length > 1 ? `${dates[dates.length - 1]} – ${dates[0]}` : dates[0]]
       .filter(Boolean).join(" · ");
@@ -850,6 +965,7 @@ function renderHistory() {
       const st = document.createElement("td");
       st.innerHTML = `<span class="pill ${r.status}"></span>`;
       st.firstChild.textContent = r.status;
+      if (r.kind === "follow-up") { const tg = document.createElement("span"); tg.className = "tag"; tg.textContent = "↩ follow-up"; st.appendChild(tg); }
       if (r.error) st.title = r.error;
       tr.appendChild(st);
       const rt = document.createElement("td");
@@ -861,6 +977,15 @@ function renderHistory() {
         catch (e) { alert(e.message); sel.value = r.reply; }
       };
       rt.appendChild(sel); tr.appendChild(rt);
+      const ft = document.createElement("td"), f = r.followup;
+      ft.className = "fu-cell " + (f ? f.status : "");
+      ft.textContent = !f ? (r.kind ? "" : "—")
+        : f.status === "pending" ? (f.due * 1000 <= Date.now() ? "🔔 Due now" : "Reminder " + fmtWhen(f.due * 1000))
+        : f.status === "sent" ? "Sent " + fmtDate(new Date(f.sent_at * 1000))
+        : f.status === "skipped" ? "Skipped: " + f.reason.toLowerCase()
+        : f.status === "cancelled" ? "Dismissed" : "Failed";
+      if (f && f.reason) ft.title = f.reason;
+      tr.appendChild(ft);
       tbody.appendChild(tr);
     });
     box.appendChild(el);
@@ -911,6 +1036,83 @@ $("schedConfirm").onclick = async () => {
     loadSchedules();
   } catch (e) { showError(e.message); }
 };
+async function cancelFollowups(company) {
+  if (!confirm(`Cancel the follow-up reminders for ${company}?`)) return;
+  try { await api("/api/followups/cancel", { company }); } catch (e) { return alert(e.message); }
+  loadFollowups(); if (!$("historyView").hidden) loadHistory();
+}
+async function loadFollowups() {
+  const { groups, due } = await api("/api/followups");
+  $("fuCard").hidden = !groups.length;
+  const box = $("fuList"); box.innerHTML = "";
+  groups.forEach(g => {
+    const el = document.createElement("div"); el.className = "sched-item";
+    el.innerHTML = `<div><div class="when"></div><div class="what"></div></div><button class="link danger" type="button">Cancel</button>`;
+    const same = Math.abs(g.last_due - g.next_due) < 3600;
+    el.querySelector(".when").textContent = `${fmtWhen(g.next_due * 1000)} · ${fmtIn(g.next_due * 1000)}`;
+    el.querySelector(".what").textContent = `${g.company}${g.position ? ` (${g.position})` : ""} · ` +
+      `${g.count} ${g.count === 1 ? "person" : "people"}` + (same ? "" : ` · last ${fmtWhen(g.last_due * 1000)}`) +
+      " · you'll be reminded, nothing sends on its own";
+    el.querySelector("button").onclick = () => cancelFollowups(g.company);
+    box.appendChild(el);
+  });
+  renderDue(due);
+}
+
+// --- "Follow-ups due" banner ---
+const dueOpen = new Set();
+function renderDue(due) {
+  const bn = $("dueBanner");
+  bn.hidden = !due.length;
+  bn.innerHTML = "";
+  due.forEach(g => {
+    const n = g.people.length, key = g.company.toLowerCase();
+    const el = document.createElement("div"); el.className = "due-item";
+    el.innerHTML = `<div class="due-head">
+        <div><div class="t"></div><div class="s"></div></div>
+        <div class="due-actions">
+          <button class="link" type="button" data-a="review"></button>
+          <button class="primary" type="button" data-a="send">Send follow-ups</button>
+          <button class="link danger" type="button" data-a="dismiss">Dismiss</button>
+        </div></div>
+      <div class="due-review" hidden>
+        <div class="who"></div>
+        <div><b>Subject:</b> <span class="subj"></span></div>
+        <div class="who" style="margin-top:6px">Example (to <span class="ex"></span>):</div>
+        <div class="html"></div>
+      </div>`;
+    el.querySelector(".t").textContent = `🔔 Time to follow up: ${g.company}${g.position ? ` (${g.position})` : ""}`;
+    el.querySelector(".s").textContent = `${n} ${n === 1 ? "person hasn't" : "people haven't"} been followed up with since ` +
+      `${fmtDate(g.first_sent)}. Anyone who replied is skipped when you send.`;
+    const review = el.querySelector(".due-review"), rb = el.querySelector('[data-a="review"]');
+    review.hidden = !dueOpen.has(key);
+    rb.textContent = review.hidden ? "Review" : "Hide";
+    rb.onclick = () => { review.hidden = !review.hidden; rb.textContent = review.hidden ? "Review" : "Hide";
+                         review.hidden ? dueOpen.delete(key) : dueOpen.add(key); };
+    el.querySelector(".who").textContent = "To: " + g.people.map(p => p.name || p.email).join(", ") +
+      (g.attachments.length ? `  ·  📎 ${g.attachments.join(", ")}` : "");
+    el.querySelector(".subj").textContent = g.sample_subject;
+    el.querySelector(".ex").textContent = g.sample_to;
+    el.querySelector(".html").innerHTML = g.sample_html;   // built and HTML-escaped by the server
+    el.querySelector('[data-a="send"]').onclick = async () => {
+      const mins = Math.round(((n - 1) * 40) / 60);
+      if (!confirm(`Send your follow-up to ${n} ${n === 1 ? "person" : "people"} at ${g.company}?\n\n` +
+        `Your Outlook inbox is checked first and anyone who replied is skipped.` +
+        (n > 1 ? ` This takes about ${mins < 1 ? "a minute" : mins + " min"} plus the inbox check.` : ""))) return;
+      try { await api("/api/followups/send", { company: g.company }); document.querySelector('.tabs button[data-view="send"]').click(); poll(); }
+      catch (e) { alert(e.message); }
+    };
+    el.querySelector('[data-a="dismiss"]').onclick = async () => {
+      if (!confirm(`Dismiss the follow-ups for ${g.company}? You won't be reminded about them again.`)) return;
+      try { await api("/api/followups/cancel", { company: g.company }); } catch (e) { return alert(e.message); }
+      loadFollowups(); if (!$("historyView").hidden) loadHistory();
+    };
+    bn.appendChild(el);
+  });
+}
+loadFollowups();
+setInterval(loadFollowups, 30000);
+
 async function loadSchedules() {
   const { scheduled } = await api("/api/schedule");
   $("schedCard").hidden = !scheduled.length;

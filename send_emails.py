@@ -135,7 +135,7 @@ def fill(template, row):
 # in your CSV); "position" is the job you're applying for; "reply" is set by you
 # on the History page.
 LOG_FIELDS = ["id", "timestamp", "company", "position", "name", "title", "email",
-              "subject", "attachments", "status", "error", "reply"]
+              "subject", "attachments", "status", "error", "reply", "kind"]   # kind: "" or "follow-up"
 REPLY_OPTIONS = ["", "No reply", "Replied", "Interview", "Rejected"]
 _log_lock = threading.RLock()
 
@@ -271,9 +271,10 @@ def body_to_plain(body):
     return re.sub(r"\*\*(.+?)\*\*", r"\1", "\n".join(lines))
 
 
-def send_via_outlook_app(to, subject, body, attachments=()):
+def send_via_outlook_app(to, subject, body, attachments=(), html=None):
+    """html: a ready-made HTML body (e.g. a follow-up with the original quoted); otherwise built from body."""
     check_attachments(attachments)
-    html_body = body_to_html(body)
+    html_body = html or body_to_html(body)
     result = subprocess.run(
         ["osascript", "-e", APPLESCRIPT, to, subject, html_body,
          *(str(Path(a).resolve()) for a in attachments)],

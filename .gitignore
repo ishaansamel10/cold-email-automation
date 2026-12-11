@@ -4,5 +4,6 @@ resume/
 config.json
 cover_letter/
 scheduled/
+followups/
 *.tmp
 .DS_Store

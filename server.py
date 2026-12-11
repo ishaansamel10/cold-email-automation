@@ -26,6 +26,7 @@ from pathlib import Path
 from send_emails import (ATTACHMENT_SLOTS, REPLY_OPTIONS, already_sent, body_to_html, current_file,
                          log_result, outlook_address, parse_contacts, personalize, read_log, send_via_outlook_app,
                          sent_today, set_reply)
+import followups as fu
 
 HERE = Path(__file__).parent
 LOG_PATH = HERE / "sent_log.csv"
@@ -36,7 +37,8 @@ LABELS = {"resume": "resume", "cover_letter": "cover letter"}
 OPTIONAL_SLOTS = {"cover_letter"}   # attached if uploaded, never required
 
 job_lock = threading.Lock()
-job = {"running": False, "stop": False, "total": 0, "sent": 0, "failed": 0, "events": [], "next_at": None}
+job = {"running": False, "stop": False, "total": 0, "sent": 0, "failed": 0, "skipped": 0, "events": [], "next_at": None}
+fu_state = {"last_reminder": 0}   # when the last "follow-ups due" notification was shown
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _me = {}   # cached Outlook address
 CONFIG_PATH = HERE / "config.json"   # personal settings; not committed to git
@@ -95,11 +97,22 @@ def build(data):
         c["position"] = position or c.get("position", "")
     done = already_sent(LOG_PATH) if data.get("skip_sent", True) else set()
     todo = [c for c in contacts if c["email"].lower() not in done]
-    emails = [{"to": c["email"], "name": display_name(c), "title": c.get("role") or c.get("title", ""),
-               "company": c["company"], "position": c["position"],
-               "subject": fill(subject, c, "subject"), "body": fill(body, c, "body")} for c in todo]
-    for e in emails:
+    followup = data.get("followup") or {}
+    fu_template = followup.get("body", "").strip() if followup.get("enabled") else ""
+    if followup.get("enabled") and not fu_template:
+        raise InputError("The follow-up text is empty. Write one, or untick the follow-up option.")
+    emails = []
+    for c in todo:
+        e = {"to": c["email"], "name": display_name(c), "title": c.get("role") or c.get("title", ""),
+             "company": c["company"], "position": c["position"],
+             "subject": fill(subject, c, "subject"), "body": fill(body, c, "body")}
         e["html"] = body_to_html(e["body"])   # used by the preview
+        if fu_template:
+            e["followup_body"] = fill(fu_template, c, "follow-up")
+            e["followup_subject"] = fu.subject_for(e["subject"])
+            e["followup_html"] = fu.html_for({"body": e["followup_body"], "original_body": e["body"],
+                                              "original_time": datetime.now().isoformat(timespec="seconds")})
+        emails.append(e)
     no_name = sum(1 for c in todo if not c.get("first_name"))
     return {"columns": columns, "total": len(contacts), "sent_today": sent_today(LOG_PATH), "no_name": no_name,
             "skipped": len(contacts) - len(todo), "emails": emails, "prior": prior_contact(company)}
@@ -124,6 +137,14 @@ def resolve_attachments(data):
                 raise InputError(f"No {LABELS[slot]} uploaded. Upload one, or untick 'Attach {LABELS[slot]}'.")
             attachments.append(f)
     return attachments
+
+
+def followup_files(data, attachments):
+    """Which files to attach to the follow-ups: the resume again, if asked for."""
+    resume = current_file("resume")
+    if (data.get("followup") or {}).get("attach_resume") and resume and resume in attachments:
+        return [resume]
+    return []
 
 
 def prior_contact(company):
@@ -182,9 +203,9 @@ def delete_file(slot):
                 f.unlink()
 
 
-def run_job(emails, min_delay, max_delay, attachments, on_done=None):
+def guarded(fn, on_done=None):
     try:
-        _run_job(emails, min_delay, max_delay, attachments)
+        fn()
     except Exception as ex:      # never leave the job stuck as "running"
         job["events"].append({"type": "failed", "text": f"Send stopped by an error: {ex}"})
     finally:
@@ -192,17 +213,35 @@ def run_job(emails, min_delay, max_delay, attachments, on_done=None):
         job["next_at"] = None
         if on_done:
             on_done()
+        fu.cleanup_files()
 
 
-def _run_job(emails, min_delay, max_delay, attachments):
+def run_job(emails, min_delay, max_delay, attachments, on_done=None, fu_files=()):
+    guarded(lambda: _run_job(emails, min_delay, max_delay, attachments, fu_files), on_done)
+
+
+def wait_between(min_delay, max_delay):
+    # Random wait so the emails don't go out on a fixed beat.
+    # Sleep in small steps so Stop takes effect quickly.
+    end = time.time() + random.uniform(min_delay, max_delay)
+    job["next_at"] = end
+    while time.time() < end and not job["stop"]:
+        time.sleep(0.1)
+    job["next_at"] = None
+
+
+def _run_job(emails, min_delay, max_delay, attachments, fu_files=()):
     att_names = ", ".join(Path(a).name for a in attachments)
+    bid, fu_copies = fu.new_batch(fu_files) if any(e.get("followup_body") for e in emails) else (None, [])
     for i, e in enumerate(emails, 1):
         if job["stop"]:
             job["events"].append({"type": "info", "text": "Stopped by you."})
             break
         try:
             send_via_outlook_app(e["to"], e["subject"], e["body"], attachments)
-            log_result(LOG_PATH, e["to"], "sent", **details(e, att_names))
+            row = log_result(LOG_PATH, e["to"], "sent", **details(e, att_names))
+            if e.get("followup_body"):
+                fu.add(bid, row, e["followup_body"], e["body"], fu_copies)
             job["sent"] += 1
             job["events"].append({"type": "sent", "text": e["to"]})
         except Exception as ex:
@@ -210,14 +249,134 @@ def _run_job(emails, min_delay, max_delay, attachments):
             job["failed"] += 1
             job["events"].append({"type": "failed", "text": f"{e['to']}: {ex}"})
         if i < len(emails):
-            # Random wait so the emails don't go out on a fixed beat.
-            # Sleep in small steps so Stop takes effect quickly.
-            end = time.time() + random.uniform(min_delay, max_delay)
-            job["next_at"] = end
-            while time.time() < end and not job["stop"]:
-                time.sleep(0.1)
-            job["next_at"] = None
+            wait_between(min_delay, max_delay)
     job["events"].append({"type": "info", "text": f"Done: {job['sent']} sent, {job['failed']} failed."})
+    if bid and job["sent"]:
+        due = datetime.fromtimestamp(time.time() + fu.FOLLOWUP_SECONDS).strftime("%a %b %-d")
+        job["events"].append({"type": "info", "text": f"You'll be reminded to follow up on {due} (one week after each email)."})
+
+
+# --- Follow-ups --------------------------------------------------------------------
+def remind_due_followups():
+    """Notify when follow-ups become due, then once a day while they're still waiting. Never sends."""
+    due = fu.due_now()
+    if not due:
+        return
+    fresh = [it for it in due if not it.get("notified")]
+    if not fresh and time.time() - fu_state["last_reminder"] < 24 * 3600:
+        return
+    counts = {}
+    for it in due:
+        counts[it["company"] or "No company"] = counts.get(it["company"] or "No company", 0) + 1
+    fu.notify("Follow-ups due", ", ".join(f"{c} ({n})" for c, n in counts.items()) +
+              f". Open http://127.0.0.1:{PORT} to review and send.")
+    for it in fresh:
+        fu.update(it["id"], notified=True)
+    fu_state["last_reminder"] = time.time()
+
+
+def start_followups(company):
+    """Send the due follow-ups for one company, when you click Send."""
+    items = [it for it in fu.due_now() if it["company"].strip().lower() == company.strip().lower()]
+    if not items:
+        raise InputError(f"No follow-ups are due for {company}.")
+    with job_lock:
+        if job["running"]:
+            raise InputError("A send is already running. Try again when it finishes.")
+        job.update(running=True, stop=False, total=len(items), sent=0, failed=0, skipped=0, events=[], next_at=None)
+    threading.Thread(target=guarded, args=(lambda: _run_followups(items),), daemon=True).start()
+    return len(items)
+
+
+def _run_followups(items):
+    companies = ", ".join(sorted({it["company"] for it in items if it["company"]})) or "your contacts"
+    job["events"].append({"type": "info", "text": f"Follow-ups due for {len(items)} "
+                          f"{'person' if len(items) == 1 else 'people'} at {companies}. Checking your inbox for replies first…"})
+    since = min(datetime.fromisoformat(it["original_time"]).timestamp() for it in items)
+    replied = fu.replied_addresses(since)
+    if replied is None:
+        job["events"].append({"type": "failed", "text": "Couldn't check your Outlook inbox, so no follow-ups were sent. "
+                              "Make sure Outlook is open, then click Send follow-ups again."})
+        return
+    rows = {r["id"]: r for r in read_log(LOG_PATH)}
+    first = True
+    for it in items:
+        if job["stop"]:
+            job["events"].append({"type": "info", "text": "Stopped by you. The rest are still due; "
+                                  "send or dismiss them from the reminder banner."})
+            break
+        row = rows.get(it["row_id"], {})
+        status = row.get("reply", "")
+        if status not in ("", "No reply"):
+            fu.update(it["id"], status="skipped", reason=f"Marked {status}")
+            job["skipped"] += 1
+            job["events"].append({"type": "info", "text": f"Skipped {it['email']} (marked {status})."})
+            continue
+        if it["email"].lower() in replied:
+            fu.update(it["id"], status="skipped", reason="Replied")
+            if row and not status:
+                set_reply(LOG_PATH, it["row_id"], "Replied")
+            job["skipped"] += 1
+            job["events"].append({"type": "info", "text": f"Skipped {it['email']}: they replied 🎉"})
+            continue
+        if not first:
+            wait_between(20, 60)
+            if job["stop"]:
+                continue        # handled at the top of the loop
+        first = False
+        files = [f for f in it["files"] if Path(f).exists()]
+        subject = fu.subject_for(it["original_subject"])
+        info = dict(company=it["company"], position=it["position"], name=it["name"], title=it["title"],
+                    subject=subject, attachments=", ".join(Path(f).name for f in files), kind="follow-up")
+        try:
+            send_via_outlook_app(it["email"], subject, it["body"], files, html=fu.html_for(it))
+            log_result(LOG_PATH, it["email"], "sent", **info)
+            fu.update(it["id"], status="sent", sent_at=time.time())
+            job["sent"] += 1
+            job["events"].append({"type": "sent", "text": f"↩ follow-up to {it['email']}"})
+        except Exception as ex:
+            log_result(LOG_PATH, it["email"], "failed", str(ex), **info)
+            fu.update(it["id"], status="failed", reason=str(ex))
+            job["failed"] += 1
+            job["events"].append({"type": "failed", "text": f"{it['email']}: {ex}"})
+    job["events"].append({"type": "info", "text": f"Follow-ups done: {job['sent']} sent, "
+                          f"{job['skipped']} skipped (replied), {job['failed']} failed."})
+
+
+def setup_followups(data):
+    """Queue follow-ups for an earlier batch (e.g. one sent before this feature existed)."""
+    company = data.get("company", "").strip()
+    template = data.get("body", "").strip()
+    if not company:
+        raise InputError("Which company?")
+    if not template:
+        raise InputError("The follow-up text is empty.")
+    have = fu.by_row()
+    todo = [r for r in read_log(LOG_PATH) if r["status"] == "sent" and not r["kind"]
+            and r["company"].strip().lower() == company.lower()
+            and r["id"] not in have and r["reply"] in ("", "No reply")]
+    if not todo:
+        raise InputError(f"Everyone at {company} already has a follow-up or has replied.")
+    resume = current_file("resume")
+    if data.get("attach_resume") and not resume:
+        raise InputError("Upload your resume first, or untick 'Attach resume again'.")
+    bid, copies = fu.new_batch([resume] if data.get("attach_resume") else [])
+    first_due = None
+    for r in todo:
+        parts = r["name"].split()
+        ctx = {"first_name": parts[0] if parts else "", "last_name": " ".join(parts[1:]), "name": r["name"],
+               "company": r["company"], "position": r["position"], "role": r["title"], "title": r["title"],
+               "email": r["email"]}
+        body = fill(template, ctx, "follow-up")
+        try:
+            sent_at = datetime.fromisoformat(r["timestamp"]).timestamp()
+        except ValueError:
+            sent_at = time.time()
+        due = max(sent_at + fu.FOLLOWUP_SECONDS, time.time() + 60)
+        fu.add(bid, r, body, "", copies, due=due)
+        first_due = due if first_due is None else min(first_due, due)
+    update_keep_awake()
+    return {"count": len(todo), "first_due": first_due}
 
 
 # --- Scheduled batches -------------------------------------------------------
@@ -265,17 +424,20 @@ def create_schedule(data):
     attachments = resolve_attachments(data)
     sid = uuid.uuid4().hex[:8]
     folder = SCHEDULE_DIR / sid
-    copies = []
+    copies, fu_copy = [], []
+    fu_wanted = followup_files(data, attachments)
     for i, a in enumerate(attachments):
         dest = folder / f"file{i}" / Path(a).name   # one folder each, so names can't clash
         dest.parent.mkdir(parents=True)
         shutil.copy2(a, dest)
         copies.append(str(dest.relative_to(folder)))
-    s = {"id": sid, "run_at": run_at, "created": time.time(), "status": "waiting", "error": "",
+        if a in fu_wanted:
+            fu_copy.append(copies[-1])
+    s = {"followup_files": fu_copy, "id": sid, "run_at": run_at, "created": time.time(), "status": "waiting", "error": "",
          "company": data.get("company", "").strip(), "position": data.get("position", "").strip(),
          "count": len(plan["emails"]), "attachments": [Path(c).name for c in copies], "files": copies,
          "payload": {k: data.get(k) for k in ("csv", "subject", "body", "company", "position",
-                                              "min_delay", "max_delay", "skip_sent")}}
+                                              "min_delay", "max_delay", "skip_sent", "followup")}}
     folder.mkdir(parents=True, exist_ok=True)
     save_schedule(s)
     update_keep_awake()
@@ -313,7 +475,7 @@ def start_due_schedules():
             if job["running"]:
                 return                          # try again once the current send finishes
             job.update(running=True, stop=False, total=len(plan["emails"]),
-                       sent=0, failed=0, events=[], next_at=None)
+                       sent=0, failed=0, skipped=0, events=[], next_at=None)
         late = now - s["run_at"]
         label = f"Scheduled batch for {s['company']} ({fmt_time(s['run_at'])}) started"
         job["events"].append({"type": "info", "text": label + (f", {round(late / 60)} min late." if late > 120 else ".")})
@@ -325,7 +487,8 @@ def start_due_schedules():
         def done(folder=folder):
             shutil.rmtree(folder, ignore_errors=True)
             update_keep_awake()
-        threading.Thread(target=run_job, args=(plan["emails"], lo, hi, files, done), daemon=True).start()
+        fu_files = [folder / f for f in s.get("followup_files", [])]
+        threading.Thread(target=run_job, args=(plan["emails"], lo, hi, files, done, fu_files), daemon=True).start()
         return
 
 
@@ -353,6 +516,7 @@ def scheduler_loop():
     while True:
         try:
             start_due_schedules()
+            remind_due_followups()
             update_keep_awake()
         except Exception as e:
             print("scheduler:", e)
@@ -392,7 +556,13 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
         elif self.path == "/api/history":
-            self.reply(200, {"rows": read_log(LOG_PATH)[::-1], "reply_options": REPLY_OPTIONS})
+            fmap = fu.by_row()
+            rows = read_log(LOG_PATH)[::-1]
+            for r in rows:
+                r["followup"] = fmap.get(r["id"])
+            self.reply(200, {"rows": rows, "reply_options": REPLY_OPTIONS})
+        elif self.path == "/api/followups":
+            self.reply(200, {"groups": fu.summary(), "due": fu.due_groups()})
         elif self.path == "/api/history/export":
             body = LOG_PATH.read_bytes() if LOG_PATH.exists() else b""
             self.send_response(200)
@@ -404,13 +574,18 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/files":
             self.reply(200, all_files())
         elif self.path == "/api/status":
-            status = {k: job[k] for k in ("running", "total", "sent", "failed", "events")}
+            status = {k: job[k] for k in ("running", "total", "sent", "failed", "skipped", "events")}
             status["next_in"] = max(0, round(job["next_at"] - time.time())) if job["next_at"] else None
             self.reply(200, status)
         elif self.path == "/api/schedule":
             self.reply(200, {"scheduled": [public_schedule(s) for s in list_schedules()]})
         elif self.path == "/api/settings":
-            self.reply(200, {"test_address": load_config().get("test_address", "")})
+            cfg = load_config()
+            self.reply(200, {"test_address": cfg.get("test_address", ""),
+                             "followup_body": cfg.get("followup_body") or fu.DEFAULT_TEMPLATE,
+                             "followup_default": fu.DEFAULT_TEMPLATE,
+                             "followup_enabled": cfg.get("followup_enabled", True),
+                             "followup_attach_resume": cfg.get("followup_attach_resume", True)})
         elif self.path == "/api/me":
             if not _me.get("address"):
                 _me["address"] = outlook_address()
@@ -440,8 +615,9 @@ class Handler(BaseHTTPRequestHandler):
                     if job["running"]:
                         return self.reply(409, {"error": "A send is already running."})
                     job.update(running=True, stop=False, total=len(emails),
-                               sent=0, failed=0, events=[], next_at=None)
-                threading.Thread(target=run_job, args=(emails, lo, hi, attachments), daemon=True).start()
+                               sent=0, failed=0, skipped=0, events=[], next_at=None)
+                threading.Thread(target=run_job, args=(emails, lo, hi, attachments, None,
+                                                       followup_files(data, attachments)), daemon=True).start()
                 return self.reply(200, {"started": len(emails)})
             if self.path == "/api/schedule":
                 return self.reply(200, public_schedule(create_schedule(data)))
@@ -462,7 +638,16 @@ class Handler(BaseHTTPRequestHandler):
                 e = plan["emails"][min(max(int(data.get("index", 0)), 0), len(plan["emails"]) - 1)]
                 attachments = resolve_attachments(data)
                 try:
-                    send_via_outlook_app(to, e["subject"], e["body"], attachments)
+                    if data.get("kind") == "followup":
+                        if not e.get("followup_body"):
+                            raise InputError("Turn on the follow-up and write its text first.")
+                        attachments = followup_files(data, attachments)
+                        send_via_outlook_app(to, e["followup_subject"], e["followup_body"], attachments,
+                                             html=e["followup_html"])
+                    else:
+                        send_via_outlook_app(to, e["subject"], e["body"], attachments)
+                except InputError:
+                    raise
                 except Exception as ex:
                     raise InputError(f"Outlook couldn't send the test: {ex}")
                 return self.reply(200, {"sent_to": to, "as": e["to"],
@@ -479,10 +664,25 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(404, {"error": "not found"})
                 return self.reply(200, all_files())
             if self.path == "/api/settings":
-                addr = data.get("test_address", "").strip()
-                if addr and not EMAIL_RE.match(addr):
-                    raise InputError("That doesn't look like an email address.")
-                return self.reply(200, {"test_address": save_config(test_address=addr)["test_address"]})
+                changes = {}
+                if "test_address" in data:
+                    addr = data.get("test_address", "").strip()
+                    if addr and not EMAIL_RE.match(addr):
+                        raise InputError("That doesn't look like an email address.")
+                    changes["test_address"] = addr
+                for key in ("followup_body", "followup_enabled", "followup_attach_resume"):
+                    if key in data:
+                        changes[key] = data[key]
+                cfg = save_config(**changes)
+                return self.reply(200, {"test_address": cfg.get("test_address", "")})
+            if self.path == "/api/followups/cancel":
+                n = fu.cancel(company=data.get("company"))
+                update_keep_awake()
+                return self.reply(200, {"cancelled": n})
+            if self.path == "/api/followups/send":
+                return self.reply(200, {"started": start_followups(data.get("company", ""))})
+            if self.path == "/api/followups/setup":
+                return self.reply(200, setup_followups(data))
             if self.path == "/api/history/reply":
                 try:
                     row = set_reply(LOG_PATH, data.get("id", ""), data.get("reply", ""))
